@@ -1,2 +1,0 @@
-# harvest_calculator
-storno
