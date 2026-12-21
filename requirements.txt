@@ -1,4 +1,1 @@
-streamlit>=1.51,<2
-pandas>=2.2,<3
-altair>=5.5,<7
 pytest>=8
