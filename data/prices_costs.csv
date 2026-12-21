@@ -1,0 +1,9 @@
+crop,parameter,min,max,unit,note,source
+winter_wheat,price,7300,10700,rub/t,"4 класс, без НДС, 21.12.2026",https://www.zerno.ru/regional-prices-wheat-minimum-and-maximum
+sunflower,price,21000,22500,rub/t,"без НДС, 21.12.2026, два покупателя",https://zernoagent.ru/ceny/podsolnechnik/
+winter_wheat,production_cost,12000,12000,rub/t,"оценка министра сельского хозяйства края, 2026",https://abnews.ru/ug/news/krasnodar/2026/11/19/v-krasnodarskom-krae-czena-na-psheniczu-okazalas-nizhe-sebestoimosti-proizvodstva
+sunflower,production_cost,19000,20000,rub/t,"оценка министра сельского хозяйства края, 2026",https://abnews.ru/ug/news/krasnodar/2026/11/19/v-krasnodarskom-krae-czena-na-psheniczu-okazalas-nizhe-sebestoimosti-proizvodstva
+winter_wheat,cost_per_ha,45377,45377,rub/ha,"модель для Черноземья и юга, 3.8 т/га",https://www.jetbusiness.ru/business-plans/biznes-plan-fermerskogo-hoziaistva/
+sunflower,cost_per_ha,48797,48797,rub/ha,"модель для Черноземья и юга, 2.2 т/га",https://www.jetbusiness.ru/business-plans/biznes-plan-fermerskogo-hoziaistva/
+any,storage,100,180,rub/t/month,"обзорная оценка, не прайс элеватора края",https://asm-agro.ru/articles/hranenie-zerna-na-elevatore-plyusy-i-minusy/
+winter_wheat,bulk_density,0.77,0.77,t/m3,,https://www.engineeringtoolbox.com/foods-materials-bulk-density-d_1819.html
