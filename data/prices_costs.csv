@@ -7,3 +7,5 @@ winter_wheat,cost_per_ha,45377,45377,rub/ha,"модель для Чернозе�
 sunflower,cost_per_ha,48797,48797,rub/ha,"модель для Черноземья и юга, 2.2 т/га",https://www.jetbusiness.ru/business-plans/biznes-plan-fermerskogo-hoziaistva/
 any,storage,100,180,rub/t/month,"обзорная оценка, не прайс элеватора края",https://asm-agro.ru/articles/hranenie-zerna-na-elevatore-plyusy-i-minusy/
 winter_wheat,bulk_density,0.77,0.77,t/m3,,https://www.engineeringtoolbox.com/foods-materials-bulk-density-d_1819.html
+winter_wheat,cost_per_ha_high,69840,69840,rub/ha,"расчёт: 12000 руб/т × 5.82 т/га (все зерновые, 2026)",https://abnews.ru/ug/news/krasnodar/2026/11/19/v-krasnodarskom-krae-czena-na-psheniczu-okazalas-nizhe-sebestoimosti-proizvodstva
+sunflower,cost_per_ha_high,52065,52065,rub/ha,"расчёт: 19500 руб/т × 2.67 т/га (2026)",https://abnews.ru/ug/news/krasnodar/2026/11/19/v-krasnodarskom-krae-czena-na-psheniczu-okazalas-nizhe-sebestoimosti-proizvodstva

@@ -24,9 +24,11 @@ winter_wheat,fertilizer,N120P90K60,68.5,1.14,1.00 = N40P30K20 (допущени�
 sunflower,fertilizer,Без удобрений,24.7,0.9,опыт 1999-2001; 1.00 = N20P30 (допущение),https://earthpapers.net/produktivnost-novyh-sortov-i-gibridov-podsolnechnika-v-zavisimosti-ot-usloviy-vyraschivaniya-na-vyschelochennyh-chernozem
 sunflower,fertilizer,N20P30,27.3,1.0,опыт 1999-2001; 1.00 = N20P30 (допущение),https://earthpapers.net/produktivnost-novyh-sortov-i-gibridov-podsolnechnika-v-zavisimosti-ot-usloviy-vyraschivaniya-na-vyschelochennyh-chernozem
 sunflower,fertilizer,N40P60,27.3,1.0,опыт 1999-2001; 1.00 = N20P30 (допущение),https://earthpapers.net/produktivnost-novyh-sortov-i-gibridov-podsolnechnika-v-zavisimosti-ot-usloviy-vyraschivaniya-na-vyschelochennyh-chernozem
+winter_wheat,weather,Засуха,45.6,0.7937,КФХ и ИП 2015–2024: худший год (2020) / P50; урожайность в числителе — 2020 год,https://www.fedstat.ru/indicator/31533
 winter_wheat,weather,Неблагоприятный,55.6275,0.9683,КФХ и ИП 2015–2024: P25 / P50; урожайность в числителе — P25,https://www.fedstat.ru/indicator/31533
 winter_wheat,weather,Базовый,57.45,1.0000,КФХ и ИП 2015–2024: P50 / P50; урожайность в числителе — P50,https://www.fedstat.ru/indicator/31533
 winter_wheat,weather,Благоприятный,59.425,1.0344,КФХ и ИП 2015–2024: P75 / P50; урожайность в числителе — P75,https://www.fedstat.ru/indicator/31533
+sunflower,weather,Засуха,19.8,0.8165,КФХ и ИП 2015–2024: худший год (2020) / P50; урожайность в числителе — 2020 год,https://www.fedstat.ru/indicator/31533
 sunflower,weather,Неблагоприятный,22.125,0.9124,КФХ и ИП 2015–2024: P25 / P50; урожайность в числителе — P25,https://www.fedstat.ru/indicator/31533
 sunflower,weather,Базовый,24.25,1.0000,КФХ и ИП 2015–2024: P50 / P50; урожайность в числителе — P50,https://www.fedstat.ru/indicator/31533
 sunflower,weather,Благоприятный,25.4,1.0474,КФХ и ИП 2015–2024: P75 / P50; урожайность в числителе — P75,https://www.fedstat.ru/indicator/31533
