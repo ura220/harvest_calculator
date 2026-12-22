@@ -1,6 +1,5 @@
 """Собирает архив для сдачи: ../harvest_calculator_gost.zip
 
-Файлы прошлой модели (data/, часть docs/ и scripts/) в архив не входят.
 Запуск: python scripts/make_archive.py
 """
 
