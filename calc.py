@@ -11,7 +11,7 @@
 from math import isfinite, prod
 
 from crops import CROPS
-from soils import DEFECTS, REFERENCE_SOIL, SOILS
+from soils import DEFECTS, OWN_SOIL, REFERENCE_SOIL, SOILS, ZONES
 from trials import local_varieties
 
 BASE = 3.32  # т/га зерновых на эталонной почве при обычной агротехнике, ГОСТ
@@ -125,9 +125,16 @@ def defect_factor(defect, crop):
     return value[crop] if isinstance(value, dict) else value
 
 
+def field_soil(field):
+    """Почва поля из справочника. Для своей почвы это эталон ГОСТа с климатом выбранной зоны."""
+    if field["soil"] == OWN_SOIL and field.get("zone"):
+        return {**REFERENCE_SOIL, "zone": field["zone"], "climate": ZONES[field["zone"]]}
+    return SOILS.get(field["soil"], REFERENCE_SOIL)
+
+
 def soil_parts(field):
     """Из чего складывается оценка почвы: [(показатель, значение, коэффициент)]."""
-    soil = SOILS.get(field["soil"], REFERENCE_SOIL)
+    soil = field_soil(field)
     if errors := soil_errors(field):
         raise ValueError(" ".join(errors))
     parts = []
@@ -150,10 +157,11 @@ def soil_factor(field):
 def calc_field(field, weather=USUAL):
     """Прогноз по одному полю.
 
-    field это словарь: name, area, soil, humus, depth, clay, defect, crop, variety, care.
+    field это словарь: name, area, soil, zone, humus, depth, clay, defect, crop, variety, care.
+    Зона нужна только своей почве, у остальных она известна.
     None означает «не знаю»: берём обычное значение и записываем параметр в missing.
     """
-    soil = SOILS.get(field["soil"], REFERENCE_SOIL)
+    soil = field_soil(field)
     crop = CROPS[field["crop"]]
     variety, care = field.get("variety"), field.get("care")
     steps = [
@@ -168,6 +176,9 @@ def calc_field(field, weather=USUAL):
     if error := area_error(field):
         raise ValueError(error)
     area = field.get("area")
+    missing = [key for key in ("soil", *COMPOSITION, "variety", "care") if field.get(key) is None]
+    if field["soil"] == OWN_SOIL and not field.get("zone"):
+        missing.append("zone")
     return {
         "name": field["name"],
         "crop": field["crop"],
@@ -175,7 +186,7 @@ def calc_field(field, weather=USUAL):
         "yield": yield_t_ha,
         "harvest": yield_t_ha * area if area else None,
         "steps": steps,
-        "missing": [key for key in ("soil", *COMPOSITION, "variety", "care") if field.get(key) is None],
+        "missing": missing,
     }
 
 
@@ -192,7 +203,7 @@ def compare_crops(field, weather=USUAL):
 
 def near_varieties(field):
     """Сорта, испытанные рядом с почвой поля."""
-    return local_varieties(field["crop"], SOILS.get(field["soil"], REFERENCE_SOIL)["zone"])
+    return local_varieties(field["crop"], field_soil(field)["zone"])
 
 
 def compare_varieties(field, weather=USUAL):
@@ -225,6 +236,8 @@ def missing_data(field, weather=USUAL):
                 else "взяли значение эталонной почвы ГОСТа"
             add("состав почвы (" + ", ".join(lacking) + ")", assumed,
                 "Уточните по агрохимическому анализу.", [])
+    if "zone" in missing:
+        add("зона", "взяли климат Кубани", "Выберите зону, где лежит поле.", [{"zone": name} for name in ZONES])
     if "variety" in missing:
         add("сорт", "взяли типичный сорт", "Уточните сорт или гибрид по документам на семена.",
             [{"variety": name} for name in near_varieties(field)])
@@ -247,8 +260,15 @@ def sum_by_crop(farm, key):
 
 # ---------- Хранение, вынос питания, деньги (на урожай не влияют) ----------
 
+def known(value):
+    """Число от нуля. Пустое или неверное значение становится None и в расчёт не идёт."""
+    return value if value is not None and isfinite(value) and value >= 0 else None
+
+
 def calc_storage(harvest, capacity):
-    """Сколько тонн поместится в своё хранилище и сколько разместить отдельно."""
+    """Сколько тонн поместится в своё хранилище и сколько разместить отдельно. Без размера склада неизвестно."""
+    if capacity is None:
+        return {"stored": harvest, "extra": None, "free": None}
     extra = max(harvest - capacity, 0)
     return {"stored": harvest - extra, "extra": extra, "free": max(capacity - harvest, 0)}
 
@@ -262,14 +282,14 @@ def calc_removal(crop, harvest):
 
 
 def calc_money(area, harvest, price, cost_per_ha, fixed_cost=0):
-    """Общие затраты добавляются один раз к расходам на всю площадь культуры."""
-    costs = cost_per_ha * area + fixed_cost
+    """Общие затраты добавляются один раз к расходам на всю площадь культуры. Без цены или затрат прибыли нет."""
+    costs = cost_per_ha * area + fixed_cost if None not in (cost_per_ha, fixed_cost) else None
     revenue = harvest * price if price is not None else None
     return {
         "costs": costs,
         "revenue": revenue,
-        "profit": revenue - costs if revenue is not None else None,
-        "break_even": costs / (area * price) if area and price else None,  # т/га, чтобы выйти в ноль
+        "profit": revenue - costs if None not in (revenue, costs) else None,
+        "break_even": costs / (area * price) if costs is not None and area and price else None,  # т/га, чтобы выйти в ноль
     }
 
 
@@ -290,3 +310,14 @@ def ru(number, digits=1):
     """1438.36 превращает в «1 438,4»."""
     text = f"{number:,.{digits}f}".replace(",", " ").replace(".", ",")
     return text.replace("-", "−")
+
+
+def short(value):
+    """Введённое число без лишних нулей: 62, 3,8 и 12,55."""
+    return ru(value, 4).rstrip("0").rstrip(",")
+
+
+def mass(tons, digits=0):
+    """Тонны. Чем меньше сбор, тем больше знаков: 540, 59,9 и 2,41."""
+    size = abs(tons)
+    return ru(tons, max(digits, 0 if size >= 100 or not size else 1 if size >= 10 else 2))

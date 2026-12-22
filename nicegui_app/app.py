@@ -5,23 +5,25 @@
 Слева фермер отвечает на вопросы, справа сразу виден прогноз.
 """
 
+import argparse
 import re
 import sys
 from pathlib import Path
 
-from nicegui import ui
+from nicegui import app, native, ui
 
 # calc.py и справочники лежат на уровень выше, в корне проекта
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from calc import (
     CARE, COMPOSITION, USUAL, WEATHER, calc_crop, calc_field, calc_removal, compare_crops, compare_varieties,
-    area_error, field_problem, input_errors, missing_data, near_varieties, ru, soil_parts, soil_warnings,
+    area_error, field_problem, field_soil, input_errors, known, mass, missing_data, near_varieties, ru, short,
+    soil_parts, soil_warnings,
 )
 from checks import EXAMPLE, run_checks
 from crops import CROPS, SOURCES
 from icons import ICONS
-from soils import DEFECTS, OWN_SOIL, REFERENCE_SOIL, SOILS, STATIONS
+from soils import DEFECTS, OWN_SOIL, REFERENCE_SOIL, SOILS, STATIONS, ZONES
 from trials import TRIALS, variety_places
 
 UNKNOWN = "Не знаю"
@@ -125,13 +127,8 @@ def rub(value):
     return f"{ru(value / 1e6, 2)} млн ₽" if abs(value) >= 1e6 else f"{ru(value / 1e3, 0)} тыс. ₽"
 
 
-def short(value):
-    """Число без лишнего нуля: 62 и 3,8."""
-    return ru(value, 0 if value == int(value) else 1)
-
-
 def signed(tons):
-    return ("+" if round(tons) > 0 else "") + ru(tons, 0) + " т"
+    return ("+" if round(tons, 2) > 0 else "") + mass(tons) + " т"
 
 
 def as_percent(factor):
@@ -144,8 +141,8 @@ def as_percent(factor):
 
 def new_field():
     """Пустое поле. soil_choice это ответ в списке: ещё не выбран, «Не знаю», «Ввести вручную» или тип почвы."""
-    return {"name": "", "soil_choice": None, "soil": None, **dict.fromkeys(COMPOSITION), "defect": "Нет",
-            "area": None, "crop": None, "variety": None, "care": "Интенсивная"}
+    return {"name": "", "soil_choice": None, "soil": None, "zone": None, **dict.fromkeys(COMPOSITION),
+            "defect": "Нет", "area": None, "crop": None, "variety": None, "care": None}
 
 
 def new_state():
@@ -200,14 +197,20 @@ def gaps(field, weather):
     """Чего фермер не указал и что мы взяли вместо этого."""
     notes = [f"{note['title']}, {note['assumed']}" for note in missing_data(field, weather)]
     missing = f"Не указано: {', '.join(notes)}." if notes else ""
-    climate = "Климат взяли для Кубани." if field["soil"] == OWN_SOIL else ""
-    return " ".join(filter(None, [missing, climate, *soil_warnings(field)]))
+    return " ".join(filter(None, [missing, *soil_warnings(field)]))
 
 
 def crop_result(state, crop):
-    """Одна культура на всех её полях: сбор, деньги и склад по годам."""
-    return calc_crop(counted(state), crop, price=state["price"][crop], cost=state["cost"][crop] or 0,
-                     fixed_cost=state["fixed_cost"][crop] or 0, capacity=state["capacity"][crop] or 0)
+    """Одна культура на всех её полях: сбор, деньги и склад по годам. Пустые разовые затраты это ноль."""
+    money = {key: known(state[key][crop]) for key in MONEY}
+    if state["fixed_cost"][crop] is None:
+        money["fixed_cost"] = 0
+    return calc_crop(counted(state), crop, **money)
+
+
+def wrong_money(state, crop):
+    """Введённые числа, которые не годятся для расчёта, например отрицательные."""
+    return [title for key, title in MONEY.items() if state[key][crop] is not None and known(state[key][crop]) is None]
 
 
 # ---------- Страница ----------
@@ -228,11 +231,14 @@ def button(text, action, classes=""):
     html(text, f"btn {classes}", tag="button").props("type=button").on("click", action)
 
 
-def page():
+async def page():
     ui.add_head_html(FONTS)
     ui.add_css(CSS)
     ui.colors(primary="#1F1A17")
-    state = new_state()
+    # Ввод хранится у вкладки: после обновления страницы или обрыва связи он остаётся на месте
+    await ui.context.client.connected()
+    app.storage.tab.setdefault("state", new_state())
+    state = app.storage.tab["state"]
 
     def update():
         """Изменилось число: пересчитать всё, кроме полей ввода, чтобы не сбить курсор."""
@@ -282,10 +288,15 @@ def page():
                 html(note, "notice")
             if field["soil"] == OWN_SOIL and any(field[key] is None for key in COMPOSITION):
                 html("Впишите состав из агрохимического паспорта. Пока поле пустое, берём значение эталона ГОСТа.", "soft")
-            zone = SOILS.get(field["soil"], REFERENCE_SOIL)["zone"]
             steps = steps_of({**field, "crop": field["crop"] or "winter_wheat"}, state["weather"])
             html(f"Почва даёт {as_percent(steps['Почва'])} к нормативу ГОСТа, "
-                 f"климат ({zone}) {as_percent(steps['Климат'])}.", "soft")
+                 f"климат ({field_soil(field)['zone']}) {as_percent(steps['Климат'])}.", "soft")
+            if field["soil"] == OWN_SOIL and not field["zone"]:
+                text = "Выберите зону: от неё зависит климат. Пока взяли Кубань"
+                if field["crop"]:
+                    yields = [calc_field({**field, "zone": zone}, state["weather"])["yield"] for zone in ZONES]
+                    text += f", а по всем зонам выйдет от {ru(min(yields), 2)} до {ru(max(yields), 2)} т/га"
+                html(text + ".", "notice")
             return
         text = "Тип почвы указан в агрохимическом паспорте поля."
         if field["soil_choice"] and field["crop"]:
@@ -306,7 +317,7 @@ def page():
                      f'</svg><span><b>{data["name"]}</b><span style="font-size: 14px">{text}</span></span>',
                      "crop" + (" on" if crop == field["crop"] else ""), tag="button") \
                     .style(f"background: {data['color']}").props(f"aria-pressed={str(crop == field['crop']).lower()}") \
-                    .on("click", lambda crop=crop: change(field, crop=crop, variety=None))
+                    .on("click", lambda crop=crop: change_crop(field, crop))
 
     @ui.refreshable
     def draw_refine(field):
@@ -327,7 +338,9 @@ def page():
                             for name, value in varieties.items()}})
             other = "Интенсивная" if field["care"] == "Обычная" else "Обычная"
             tons = calc_field({**field, "care": other}, state["weather"])["harvest"] - now
-            draw_choice(field, "care", "Агротехника", f"{other.lower()}: {signed(tons)}", {name: name for name in CARE})
+            assumed, options = ("", {}) if field["care"] else ("взяли интенсивную, ", {None: "Выберите"})
+            draw_choice(field, "care", "Агротехника", f"{assumed}{other.lower()}: {signed(tons)}",
+                        {**options, **{name: name for name in CARE}})
         if several or (ready and state["money_on"]):
             with ui.element("div").style("display: flex; gap: 12px"):
                 if ready:
@@ -339,7 +352,7 @@ def page():
         with ui.element("div").classes("two"):
             html(f'{title}<br><span class="soft num">{effect}</span>')
             ui.select(options, value=field[key], on_change=setter(field, key, rebuild),
-                      with_input=len(options) > 2) \
+                      with_input=key == "variety") \
                 .props(f'outlined dense aria-label="{title}"')
 
     def drop(field):
@@ -347,10 +360,15 @@ def page():
         rebuild(active=None if is_farm(state) else 0)
 
     def change_soil(field, choice):
-        """Новый тип почвы: подставляем его обычный состав. При ручном вводе состав пустой."""
+        """Новый тип почвы: подставляем его обычный состав. При ручном вводе состав и зона пустые."""
         soil = SOILS.get(choice, {})
-        change(field, soil_choice=choice, soil=OWN_SOIL if choice == MANUAL else choice if soil else None, defect=soil.get("defect", "Нет"),
-               **{key: soil.get(key) for key in COMPOSITION})
+        change(field, soil_choice=choice, soil=OWN_SOIL if choice == MANUAL else choice if soil else None, zone=None,
+               defect=soil.get("defect", "Нет"), **{key: soil.get(key) for key in COMPOSITION})
+
+    def change_crop(field, crop):
+        """Другая культура: сорт выбираем заново. Повторное нажатие ничего не меняет."""
+        if crop != field["crop"]:
+            change(field, crop=crop, variety=None)
 
     def draw_open(field):
         with ui.element("div").classes("stack"):
@@ -359,6 +377,12 @@ def page():
             ui.select({**options, UNKNOWN: UNKNOWN, MANUAL: MANUAL, **{name: name for name in SOILS}}, value=field["soil_choice"],
                       on_change=lambda event: change_soil(field, event.value)) \
                 .props('outlined aria-label="Какая почва?"').classes("large")
+            if field["soil"] == OWN_SOIL:
+                with caption("Где поле? Зона задаёт климат"):
+                    options = {} if field["zone"] else {None: "Выберите"}
+                    ui.select({**options, **{zone: zone for zone in ZONES}}, value=field["zone"],
+                              on_change=setter(field, "zone", rebuild)) \
+                        .props('outlined dense aria-label="Зона"')
             if field["soil"]:
                 with ui.element("div").classes("four"):
                     for key, title in {"humus": "Гумус, %", "depth": "Слой, см", "clay": "Глина, %"}.items():
@@ -390,7 +414,7 @@ def page():
             area = f", {short(field['area'])} га" if field["area"] and not area_error(field) else ""
             html(f"{field['name']} · {crop['name']}{area}", "b")
             harvest = None if problem else calc_field(field, state["weather"])["harvest"]
-            html(f"{ru(harvest)} т" if harvest else "", "b right")
+            html(f"{mass(harvest, 1)} т" if harvest else "", "b right")
             with ui.element("div").style("grid-column: 2"):
                 care = f"{field['care'].lower()} агротехника" if field["care"] else ""
                 html(", ".join(filter(None, [field["soil"] or "почва не указана", field["variety"], care])))
@@ -428,7 +452,8 @@ def page():
                 with ui.element("div").classes("three"):
                     for key, title in MONEY.items():
                         with caption(title):
-                            ui.number(value=state[key][crop], min=0,
+                            # без min: иначе NiceGUI молча заменит отрицательное число нулём
+                            ui.number(value=state[key][crop],
                                       on_change=setter(state[key], crop, draw_answer.refresh)) \
                                 .props(f'outlined dense aria-label="{title}"')
 
@@ -477,14 +502,14 @@ def page():
                     html("Впишите площадь, и посчитаем тонны.")
                     html(gaps(field, weather))
                     return
-                html(f"{ru(result['harvest'], 0)}<small> т</small>", "huge")
+                html(f"{mass(result['harvest'])}<small> т</small>", "huge")
                 html(f"Столько выйдет {IN_YEAR[weather]}, это {ru(result['yield'], 2)} т с гектара.") \
                     .style("font-size: 20px")
             with ui.element("div").classes("stack"):
                 tons = {name: calc_field(field, name)["harvest"] for name in WEATHER}
                 for name, value in tons.items():
                     draw_row(name, f'<i style="width: {value / max(tons.values()) * 100:.1f}%"></i>',
-                             f'<span class="right">{ru(value, 0)} т</span>')
+                             f'<span class="right">{mass(value)} т</span>')
             with ui.element("div").classes("num"):
                 html(gaps(field, weather) or "Все данные о поле указаны.")
                 draw_formula(field, weather)
@@ -492,10 +517,10 @@ def page():
     def draw_tile(crop, years):
         """Культура хозяйства: полосы по годам, черта окупаемости и черта склада."""
         data, now = CROPS[crop], years[state["weather"]]
-        capacity = (state["capacity"][crop] or 0) * state["money_on"]  # пока деньги не открыты, черт на полосах нет
+        capacity = known(state["capacity"][crop]) if state["money_on"] else None  # без размера склада черты нет
         show_profit = state["money_on"] and now["profit"] is not None
         even = now["break_even"] * now["area"] if show_profit and now["break_even"] is not None else None
-        longest = max(capacity, even or 0, *(year["tons"] for year in years.values()))
+        longest = max(capacity or 0, even or 0, *(year["tons"] for year in years.values()))
         good = sum(year["profit"] >= 0 for year in years.values()) if show_profit else 0
         with ui.element("div").classes("field tile num").style(f"background-color: {data['color']}"):
             with ui.element("div").classes("ends"):
@@ -503,7 +528,7 @@ def page():
                 html(VERDICTS[good] if show_profit and even is not None else "")
             with ui.element("div").classes("rows"):
                 for weather, year in years.items():
-                    stored, extra = (year[key] / longest * 100 for key in ("stored", "extra"))
+                    stored, extra = ((year[key] or 0) / longest * 100 for key in ("stored", "extra"))
                     loss = " loss" if show_profit and year["profit"] < 0 else ""
                     money = ""
                     if show_profit:
@@ -511,12 +536,12 @@ def page():
                     if not state["money_on"]:  # пока деньги не открыты, склад и прибыль не показываем
                         stored, extra, money = stored + extra, 0, ""
                     bars = f'<i style="width: {stored:.1f}%"></i><i class="over" style="width: {extra:.1f}%"></i>'
-                    draw_row(weather, bars, f'<span class="right">{ru(year["tons"], 0)} т</span>'
+                    draw_row(weather, bars, f'<span class="right">{mass(year["tons"])} т</span>'
                                             f'<span class="right{loss}">{money}</span>')
                 if state["money_on"]:
-                    marks = [(capacity, f"склад {ru(capacity, 0)} т")]
+                    marks = [] if capacity is None else [(capacity, f"склад {short(capacity)} т")]
                     if even is not None:
-                        marks.append((even, f"окупится с {ru(even, 0)} т"))
+                        marks.append((even, f"окупится с {mass(even)} т"))
                         marks.sort()
                     lines = ""
                     for (value, text), side in zip(marks, ("right", "left")):  # подписи смотрят в разные стороны
@@ -525,10 +550,18 @@ def page():
                                   f'{100 - place if side == "right" else place:.1f}% + 6px)">{text}</span>')
                     html(lines, "marks")
             if state["money_on"]:
-                place = f"Не поместится {ru(now['extra'], 0)} т." if now["extra"] \
-                    else f"На складе останется место на {ru(now['free'], 0)} т."
+                if wrong := wrong_money(state, crop):
+                    html(f"Нужны числа от нуля: {'; '.join(wrong)}.", "notice").props('role="alert"')
+                if now["extra"] is None:
+                    place = "Укажите размер склада, и посчитаем, поместится ли урожай."
+                else:
+                    place = f"Не поместится {mass(now['extra'])} т." if now["extra"] \
+                        else f"На складе останется место на {mass(now['free'])} т."
                 if not show_profit:
-                    html(f"Укажите цену за тонну для расчёта выручки и прибыли. Затраты {rub(now['costs'])}. {place}")
+                    lacking = [name for name, key in (("цену за тонну", "revenue"), ("затраты", "costs")) if now[key] is None]
+                    ready = "".join(f" {name} {rub(now[key])}." for name, key in (("Выручка", "revenue"), ("Затраты", "costs"))
+                                    if now[key] is not None)
+                    html(f"Укажите {' и '.join(lacking)} для расчёта прибыли.{ready} {place}")
                 elif even is None:
                     note = "При нулевой цене затраты не окупятся." if now["costs"] else "Цена и затраты равны нулю."
                     html(f"Выручка 0 ₽, затраты {rub(now['costs'])}. {note} {place}")
@@ -549,18 +582,22 @@ def page():
             with ui.element("div"):
                 scope = "Учтённые поля" if partial else "Всё хозяйство"
                 html(f"{scope} {IN_YEAR[state['weather']]}")
-                html(f"{ru(totals[state['weather']])}<small> т</small>", "huge")
+                html(f"{mass(totals[state['weather']], 1)}<small> т</small>", "huge")
             if state["money_on"]:
                 if any(year["profit"] is None for year in now.values()):
-                    balance = "Для расчёта прибыли укажите цены"
+                    balance = "Для расчёта прибыли укажите цены и затраты"
                 else:
                     profit = sum(year["profit"] for year in now.values())
                     balance = f"{'Прибыль' if profit >= 0 else 'Убыток'} {rub(abs(profit))}"
-                lack = sum(year["extra"] for year in now.values())
-                html(balance + "<br>" + (f"Не поместится {ru(lack, 0)} т" if lack else "Урожай поместится"))
+                if any(year["extra"] is None for year in now.values()):
+                    room = "Укажите размер склада"
+                else:
+                    lack = sum(year["extra"] for year in now.values())
+                    room = f"Не поместится {mass(lack)} т" if lack else "Урожай поместится"
+                html(f"{balance}<br>{room}")
         with ui.element("div").classes("scenarios num"):
             for weather, tons in totals.items():
-                html(f"{weather} · {ru(tons)} т", tag="b" if weather == state["weather"] else "span")
+                html(f"{weather} · {mass(tons, 1)} т", tag="b" if weather == state["weather"] else "span")
         for crop, years in crops.items():
             draw_tile(crop, years)
 
@@ -655,8 +692,16 @@ def draw_sources():
     draw_table(["Параметр", "Культура", "Значение", "Единица", "Статус", "Источник"], rows)
 
 
+def launch_options():
+    parser = argparse.ArgumentParser(description="Калькулятор урожая")
+    parser.add_argument("--port", type=int, help="порт страницы, иначе первый свободный от 8080 до 8099")
+    parser.add_argument("--no-browser", action="store_true", help="не открывать браузер")
+    return parser.parse_known_args()[0]
+
+
 if __name__ in {"__main__", "__mp_main__"}:
+    launch = launch_options()
     ui.run(
-        page, host="localhost", port=8080, title="Калькулятор урожая", favicon="🌾", language="ru", reload=False,
-        show="--no-browser" not in sys.argv,
+        page, host="localhost", port=launch.port or native.find_open_port(8080, 8099, host="localhost"),
+        title="Калькулятор урожая", favicon="🌾", language="ru", reload=False, show=not launch.no_browser,
     )

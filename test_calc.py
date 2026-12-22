@@ -4,12 +4,12 @@ import pytest
 
 from calc import (
     BASE, CARE, CLAY, COMPOSITION, DEPTH, HUMUS, USUAL, WEATHER, calc_crop, calc_farm, calc_field, calc_money,
-    calc_removal, calc_storage, climate_factor, compare_crops, compare_varieties, field_problem, interpolate,
-    missing_data, soil_factor, soil_warnings, sum_by_crop,
+    calc_removal, calc_storage, climate_factor, compare_crops, compare_varieties, field_problem, interpolate, known,
+    mass, missing_data, near_varieties, short, soil_factor, soil_warnings, sum_by_crop,
 )
 from checks import EXAMPLE, run_checks
 from crops import CROPS, SOURCES
-from soils import DEFECTS, OWN_SOIL, SOILS
+from soils import DEFECTS, OWN_SOIL, SOILS, ZONES
 from trials import TRIALS, local_varieties, variety_factors, variety_places
 
 WHEAT, SUNFLOWER = EXAMPLE
@@ -145,6 +145,26 @@ def test_own_soil_uses_entered_composition():
     assert "эталонной почвы" in missing_data(empty)[0]["assumed"]
 
 
+@pytest.mark.parametrize("name", ["Каштановая", "Чернозём типичный (Черноземье)", "Дерново-подзолистая"])
+def test_own_soil_uses_climate_of_its_zone(name):
+    """Тот же состав, вписанный вручную, даёт тот же прогноз, если указать зону."""
+    soil = SOILS[name]
+    typed = {**WHEAT, "soil": name, "variety": None, **{key: soil[key] for key in (*COMPOSITION, "defect")}}
+    own = {**typed, "soil": OWN_SOIL, "zone": soil["zone"]}
+    assert calc_field(own)["yield"] == pytest.approx(calc_field(typed)["yield"])
+    assert near_varieties(own) == near_varieties(typed)
+    assert "zone" not in calc_field(own)["missing"]
+
+
+def test_own_soil_without_zone_is_reported():
+    field = {**WHEAT, "soil": OWN_SOIL, "zone": None}
+    note = missing_data(field)[0]
+    assert (note["title"], note["assumed"]) == ("зона", "взяли климат Кубани")
+    assert note["min"] < calc_field(field)["yield"] <= note["max"]
+    assert set(ZONES) == {soil["zone"] for soil in SOILS.values()}
+    assert "zone" not in calc_field({**WHEAT, "zone": None})["missing"]
+
+
 def test_care():
     usual, intensive = (calc_field({**WHEAT, "care": care})["yield"] for care in CARE)
     assert intensive / usual == pytest.approx(1.4)
@@ -154,6 +174,7 @@ def test_care():
 def test_storage():
     assert calc_storage(700, 600) == {"stored": 600, "extra": 100, "free": 0}
     assert calc_storage(500, 600) == {"stored": 500, "extra": 0, "free": 100}
+    assert calc_storage(500, None) == {"stored": 500, "extra": None, "free": None}
 
 
 def test_removal():
@@ -164,6 +185,22 @@ def test_money():
     money = calc_money(area=100, harvest=700, price=9_000, cost_per_ha=45_000, fixed_cost=90_000)
     assert money == pytest.approx({"costs": 4_590_000, "revenue": 6_300_000, "profit": 1_710_000, "break_even": 5.1})
     assert calc_money(100, 700, price=0, cost_per_ha=0)["break_even"] is None
+
+
+@pytest.mark.parametrize("cost, fixed_cost", [(None, 0), (45_000, None)])
+def test_unknown_costs_hide_profit(cost, fixed_cost):
+    money = calc_money(area=100, harvest=700, price=9_000, cost_per_ha=cost, fixed_cost=fixed_cost)
+    assert money == {"costs": None, "revenue": 6_300_000, "profit": None, "break_even": None}
+
+
+def test_only_numbers_from_zero_are_counted():
+    assert [known(value) for value in (None, -5, float("nan"), float("inf"), 0, 7.5)] == [None, None, None, None, 0, 7.5]
+
+
+def test_numbers_keep_enough_digits():
+    assert [short(value) for value in (100, 3.8, 12.55, 0.04, 1_200)] == ["100", "3,8", "12,55", "0,04", "1 200"]
+    assert [mass(value) for value in (540.06, 59.94, 2.408, 0)] == ["540", "59,9", "2,41", "0"]
+    assert mass(664.82, 1) == "664,8"
 
 
 def test_fields_of_one_crop_are_summed():

@@ -75,9 +75,11 @@ SOILS = {
         "Московская область", MOSCOW, 1.9, 23, 36, [EGRPR.format("042")], "по источникам"),
 }
 
+ZONES = {data["zone"]: data["climate"] for data in SOILS.values()}  # {зона: климат}
+
 # Если тип почвы неизвестен: эталон ГОСТа, чернозём Краснодарского края на лёссе
 REFERENCE_SOIL = soil("Кубань", KUBAN, 4.0, 50, 50, [], "эталон ГОСТа")
-OWN_SOIL = "Своя почва"  # состав вписал фермер, пропуски и климат берём у REFERENCE_SOIL
+OWN_SOIL = "Своя почва"  # состав и зону указал фермер, пропуски берём у REFERENCE_SOIL
 
 
 def by_crop(grain, sunflower):
