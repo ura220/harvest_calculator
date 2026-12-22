@@ -23,6 +23,8 @@ DOSES = {
 }
 REFERENCE = {"winter_wheat": "N40P30K20", "sunflower": "N20P30"}
 UPPER = {"winter_wheat": "N120P90K60", "sunflower": "N40P60"}
+# Вторая публикация КубГАУ, таблица 3. Источник в docs/npk-experiment.md.
+WHEAT_COMPARISON = {"Без удобрений": 6.02, "N40P30K20": 6.39, "N80P60K40": 6.91, "N120P90K60": 6.54}
 # Берём исходные т/га опыта после перевода из ц/га, до округления коэффициентов.
 TRIAL = {
     (row["crop"], row["option"]): float(row["source_yield_c_ha"]) / 10
@@ -76,7 +78,7 @@ def adjusted_yield(yield_at_reference, estimate_result):
 
 def compare_wheat():
     """Другая публикация КубГАУ, таблица 3. Источник и оговорки в docs/npk-experiment.md."""
-    observed = {"Без удобрений": 6.02, "N40P30K20": 6.39, "N80P60K40": 6.91, "N120P90K60": 6.54}
+    observed = WHEAT_COMPARISON
     crop = "winter_wheat"
     base = observed[REFERENCE[crop]]
     errors = {method: [] for method in ("прямой минимум", "отношение", "поправка", "сайт", "без поправки")}
