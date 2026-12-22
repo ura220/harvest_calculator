@@ -124,7 +124,7 @@ def sadievo(crop):
         variant = row["treatment"]
         if variant != "control":
             dose = tuple(value if e in variant else 0 for e, value in zip("NPK", full))
-            yield variant, Pair("sadievo", before, indices(crop, dose), 100., float(row[column]))
+            yield variant, Pair("sadievo", before, indices(crop, dose), 100., float(row[column]), dose=dose)
 
 
 def combination_check(crop, models):

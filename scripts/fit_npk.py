@@ -16,6 +16,8 @@ class Pair:
     treated: tuple[float, float, float]  # те же индексы после внесения
     control: float  # т/га
     actual: float   # т/га
+    control_dose: tuple[float, float, float] = (0, 0, 0)  # N, P₂O₅, K₂O до усвоения
+    dose: tuple[float, float, float] = (0, 0, 0)
 
     @property
     def before(self):
@@ -46,7 +48,8 @@ def observations(crop, use_ranges=False):
         profile = tuple(map(mean, ranges)) if use_ranges and ranges else (*PRESET, 1.25)
         dose = tuple(float(row[k]) for k in ("n", "p2o5", "k2o"))
         before, after = (indices(crop, d, profile) for d in (control, dose))
-        yield Pair(source, before, after, float(row["control_t_ha"]), float(row["treated_t_ha"]))
+        yield Pair(source, before, after, float(row["control_t_ha"]), float(row["treated_t_ha"]),
+                   control_dose=control, dose=dose)
 
     series = {name: TRIAL[crop, name] for name in DOSES[crop]}
     sources = {"kuban1": series, "kuban2": WHEAT_COMPARISON} if crop == "winter_wheat" else {"veter": series}
@@ -55,7 +58,7 @@ def observations(crop, use_ranges=False):
         for name, dose in DOSES[crop].items():
             if name != "Без удобрений":
                 after = indices(crop, dose)
-                yield Pair(source, before, after, yields["Без удобрений"], yields[name])
+                yield Pair(source, before, after, yields["Без удобрений"], yields[name], dose=dose)
 
 
 def external_pairs(crop):
@@ -65,7 +68,8 @@ def external_pairs(crop):
         if row["crop"] == crop:
             dose = tuple(float(row[k]) for k in ("n", "p2o5", "k2o"))
             after = indices(crop, dose)
-            yield Pair(row["source"], before, after, float(row["control_t_ha"]), float(row["treated_t_ha"]))
+            yield Pair(row["source"], before, after, float(row["control_t_ha"]), float(row["treated_t_ha"]),
+                       dose=dose)
 
 
 def response_ratio(c, before, after):
