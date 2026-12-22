@@ -9,6 +9,18 @@ winter_wheat,zone,Южно-предгорная,37,0.8,старая редакц
 sunflower,zone,Южно-предгорная,16,0.73,старая редакция закона; 1.00 = среднее северной и центральной зон (допущение),https://krasnodarpravo.ru/zakon/2004/06/07/n-725-kz/
 winter_wheat,zone,Анапо-Таманская,33,0.72,старая редакция закона; 1.00 = среднее северной и центральной зон (допущение),https://krasnodarpravo.ru/zakon/2004/06/07/n-725-kz/
 sunflower,zone,Анапо-Таманская,12,0.55,старая редакция закона; 1.00 = среднее северной и центральной зон (допущение),https://krasnodarpravo.ru/zakon/2004/06/07/n-725-kz/
+winter_wheat,soil,Обыкновенный чернозём,,1.00,точка отсчёта 1.00 (допущение),https://kubsau.ru/upload/iblock/e0a/e0a25e8ed7fabc822ced9503f58c7090.pdf#page=174
+winter_wheat,soil,Типичный чернозём,,0.98,среднее отношение к обыкновенному чернозёму района; строк: 2; разброс 0.98–0.98,https://kubsau.ru/upload/iblock/e0a/e0a25e8ed7fabc822ced9503f58c7090.pdf#page=174
+winter_wheat,soil,Выщелоченный чернозём,,1.01,среднее отношение к обыкновенному чернозёму района; строк: 1; разброс 1.01–1.01,https://kubsau.ru/upload/iblock/e0a/e0a25e8ed7fabc822ced9503f58c7090.pdf#page=174
+winter_wheat,soil,Лугово-чернозёмная,,0.97,среднее отношение к обыкновенному чернозёму района; строк: 4; разброс 0.95–0.99,https://kubsau.ru/upload/iblock/e0a/e0a25e8ed7fabc822ced9503f58c7090.pdf#page=174
+winter_wheat,soil,Уплотнённая лугово-чернозёмная,,0.84,среднее отношение к обыкновенному чернозёму района; строк: 6; разброс 0.80–0.89,https://kubsau.ru/upload/iblock/e0a/e0a25e8ed7fabc822ced9503f58c7090.pdf#page=174
+winter_wheat,soil,Слитая лугово-чернозёмная,,0.74,среднее отношение к обыкновенному чернозёму района; строк: 4; разброс 0.71–0.77,https://kubsau.ru/upload/iblock/e0a/e0a25e8ed7fabc822ced9503f58c7090.pdf#page=174
+sunflower,soil,Обыкновенный чернозём,,1.00,точка отсчёта 1.00 (допущение),https://kubsau.ru/upload/iblock/e0a/e0a25e8ed7fabc822ced9503f58c7090.pdf#page=174
+sunflower,soil,Типичный чернозём,,0.96,среднее отношение к обыкновенному чернозёму района; строк: 2; разброс 0.96–0.97,https://kubsau.ru/upload/iblock/e0a/e0a25e8ed7fabc822ced9503f58c7090.pdf#page=174
+sunflower,soil,Выщелоченный чернозём,,1.02,среднее отношение к обыкновенному чернозёму района; строк: 1; разброс 1.02–1.02,https://kubsau.ru/upload/iblock/e0a/e0a25e8ed7fabc822ced9503f58c7090.pdf#page=174
+sunflower,soil,Лугово-чернозёмная,,0.95,среднее отношение к обыкновенному чернозёму района; строк: 4; разброс 0.92–0.99,https://kubsau.ru/upload/iblock/e0a/e0a25e8ed7fabc822ced9503f58c7090.pdf#page=174
+sunflower,soil,Уплотнённая лугово-чернозёмная,,0.71,среднее отношение к обыкновенному чернозёму района; строк: 6; разброс 0.66–0.80,https://kubsau.ru/upload/iblock/e0a/e0a25e8ed7fabc822ced9503f58c7090.pdf#page=174
+sunflower,soil,Слитая лугово-чернозёмная,,0.56,среднее отношение к обыкновенному чернозёму района; строк: 4; разброс 0.53–0.60,https://kubsau.ru/upload/iblock/e0a/e0a25e8ed7fabc822ced9503f58c7090.pdf#page=174
 winter_wheat,variety,Тимирязевка 150,65.9,1.08,опыт одного сезона 2022-2023,https://cyberleninka.ru/article/n/sravnitelnaya-otsenka-srednespelyh-i-srednerannih-sortov-ozimoy-pshenitsy-v-usloviyah-tsentralnoy-zony-krasnodarskogo-kraya-1
 winter_wheat,variety,Безостая 100,64.3,1.05,опыт одного сезона 2022-2023,https://cyberleninka.ru/article/n/sravnitelnaya-otsenka-srednespelyh-i-srednerannih-sortov-ozimoy-pshenitsy-v-usloviyah-tsentralnoy-zony-krasnodarskogo-kraya-1
 winter_wheat,variety,Степь,63.8,1.04,опыт одного сезона 2022-2023,https://cyberleninka.ru/article/n/sravnitelnaya-otsenka-srednespelyh-i-srednerannih-sortov-ozimoy-pshenitsy-v-usloviyah-tsentralnoy-zony-krasnodarskogo-kraya-1

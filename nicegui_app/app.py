@@ -20,12 +20,24 @@ from calc import (
 from checks import EXAMPLE, run_checks
 
 UNKNOWN = "Не знаю"
-START_DISTRICTS = ["Усть-Лабинский район", "Белоглинский район"]  # центральная и северная зоны
+START_DISTRICTS = ["Тимашевский район", "Белоглинский район"]  # центральная и северная зоны
+USUAL = {  # что означает коэффициент 1,00
+    "Зона": "среднее Северной и Центральной зон", "Почва": "обычную для района почву",
+    "Сорт": "типичный сорт", "Удобрения": "типичную дозу",
+}
 CROP_OF = {"winter_wheat": "пшеницы", "sunflower": "подсолнечника"}
 COLORS = {"winter_wheat": "#dd9a00", "sunflower": "#2f8f5b"}
 SKY = {  # цвет верхней панели зависит от сезона
     "Засуха": "#a94a24", "Неблагоприятный": "#56666f", "Базовый": "#2a679c", "Благоприятный": "#1f7680",
 }
+SOIL_HELP = [
+    "Сначала посмотрите документы на поле: материалы почвенного обследования или агрохимический паспорт.",
+    "На равнине края чаще всего встречается обыкновенный чернозём, около 76 % площади. Уплотнённые почвы лежат "
+    "по краям степных западин, слитые на дне глубоких. Слитая почва в сухом состоянии очень плотная, "
+    "а во влажном вязкая и плохо пропускает воду.",
+    "Для предгорий и побережья данных нет: там много бурых лесных, серых лесных и дерново-карбонатных почв. "
+    "Если вашей почвы нет в списке или вы сомневаетесь, выберите «Не знаю».",
+]
 COST_LEVELS = {"cost_per_ha": "Низкие", "cost_per_ha_high": "Высокие"}
 MONEY_INPUTS = [  # что хранит state, подпись, шаг
     ("price", "Цена, ₽/т", 100), ("capacity", "Хранилище, т", 50),
@@ -65,7 +77,7 @@ h2 { font-size: 25px; line-height: 1.2; font-weight: 600; margin: 0 0 14px; lett
 
 .field { padding: 16px 18px; border-left: 6px solid var(--crop); }
 .field + .field { margin-top: 10px; }
-.field-row { display: grid; grid-template-columns: 1.3fr .8fr 1.4fr 1.4fr 1fr .8fr 34px; gap: 12px;
+.field-row { display: grid; grid-template-columns: 1.4fr .95fr 1.2fr 1.25fr 1.15fr 1.05fr .8fr 34px; gap: 10px;
              align-items: start; }
 .field-out { text-align: right; line-height: 1.2; }
 .field-out b { font-size: 23px; font-weight: 600; }
@@ -91,8 +103,8 @@ h2 { font-size: 25px; line-height: 1.2; font-weight: 600; margin: 0 0 14px; lett
 .facts { display: grid; grid-template-columns: 1fr auto; gap: 7px 16px; margin-top: 16px; }
 .loss { color: #a3271b; font-weight: 600; }
 
-.chain { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
-.chain .step { max-width: 168px; line-height: 1.25; padding: 8px 12px; background: var(--page); border-radius: 7px; }
+.chain { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.chain .step { max-width: 140px; line-height: 1.25; padding: 8px 10px; background: var(--page); border-radius: 7px; }
 .chain .step small { display: block; color: var(--soft); font-size: 13px; }
 .chain .step b { font-size: 20px; font-weight: 600; }
 .chain .sign { font-size: 20px; padding-bottom: 9px; color: var(--soft); }
@@ -144,6 +156,13 @@ def new_field(number):
 
 def zone_hint(field):
     return f"{field['zone']} зона" if field["zone"] else "Зона не определена"
+
+
+def factor_hint(field, factor):
+    """Подпись под полем ввода: откуда взялся множитель."""
+    if field[factor] is None:
+        return "Допущение: ×1,00"
+    return f"Справочник: ×{factor_text(COEFFICIENTS[field['crop']][factor][field[factor]])}"
 
 
 def start_state():
@@ -313,7 +332,7 @@ def page():
                     ui.label("Не указана площадь. Сбор посчитать нельзя, поле не вошло в общий итог.").classes("note")
                 for note in missing_data(field, state["season"]):
                     ui.label(
-                        f"Не указано: {note['title'].lower()}. Приняли 1,00, то есть «типично для края». "
+                        f"Не указано: {note['title'].lower()}. Приняли 1,00, то есть {USUAL[note['title']]}. "
                         f"По вариантам справочника вышло бы от {ru(note['min'], 2)} до {ru(note['max'], 2)} т/га. "
                         f"{note['hint']}"
                     ).classes("note num")
@@ -337,6 +356,11 @@ def page():
                     district.props(f'hint="{zone_hint(field)}"')
                     update()
 
+                def change_factor(event, factor):
+                    field[factor] = None if event.value == UNKNOWN else event.value
+                    event.sender.props(f'hint="{factor_hint(field, factor)}"')
+                    update()
+
                 def remove():
                     state["fields"].remove(field)
                     rebuild()
@@ -352,11 +376,11 @@ def page():
                             [UNKNOWN, *DISTRICTS], label="Район", value=field["district"] or UNKNOWN,
                             with_input=True, on_change=change_district,
                         ).props(f'outlined dense hint="{zone_hint(field)}"')
-                        for factor in ("variety", "fertilizer"):
+                        for factor in ("soil", "variety", "fertilizer"):
                             ui.select(
                                 [UNKNOWN, *options[factor]], label=FACTORS[factor], value=field[factor] or UNKNOWN,
-                                on_change=setter(field, factor),
-                            ).props("outlined dense")
+                                on_change=lambda event, factor=factor: change_factor(event, factor),
+                            ).props(f'outlined dense hint="{factor_hint(field, factor)}"')
                         draw_field_result(field)
                         if len(state["fields"]) > 1:
                             ui.button(icon="close", on_click=remove).props("flat round dense") \
@@ -376,6 +400,9 @@ def page():
 
             draw_fields()
             ui.button("Добавить поле", icon="add", on_click=add_field).props("flat no-caps").classes("mt-2")
+            with ui.expansion("Как определить тип почвы?").props("dense").classes("soft"):
+                for line in SOIL_HELP:
+                    ui.label(line).style("max-width: 60em; margin-bottom: 6px")
 
         # --- Сезоны ---
 
@@ -516,6 +543,7 @@ def draw_sources():
     titles = {**FACTORS, "weather": "Сезон"}
     status = {
         "zone": "Расчёт по нормам закона, точка отсчёта 1,00 (допущение)",
+        "soil": "Расчёт по таблице КубГАУ, точка отсчёта 1,00 (допущение)",
         "variety": "Расчёт по полевому опыту",
         "fertilizer": "Расчёт по полевому опыту, точка отсчёта 1,00 (допущение)",
         "weather": "Расчёт по Росстату, выбор лет и квартилей (допущение)",
@@ -545,12 +573,12 @@ def draw_sources():
         rows.append([finance[row["parameter"]], CROPS.get(row["crop"], "любая"), value, units[row["unit"]],
                      "Учебное значение", row["source"]])
 
-    ui.label("Район определяет зону по списку из закона края № 725-КЗ. Площадь, район, сорт и удобрения входят "
-             "в расчёт напрямую, сезон задаёт сценарий, а цены и затраты на урожай не влияют.") \
+    ui.label("Район определяет зону по списку из закона края № 725-КЗ. Площадь, район, почва, сорт и удобрения "
+             "входят в расчёт напрямую, сезон задаёт сценарий, а цены и затраты на урожай не влияют.") \
         .classes("soft").style("margin-bottom: 10px")
     ui.label("Допущение — правило, которое мы выбрали для расчёта. Например, за коэффициент 1,00 "
-             "для зоны взяли среднее норм Северной и Центральной зон. "
-             "Сами нормы приведены в источнике.").classes("soft").style("margin-bottom: 12px")
+             "для зоны взяли среднее норм Северной и Центральной зон, а для почвы обыкновенный чернозём. "
+             "Сами нормы приведены в источниках.").classes("soft").style("margin-bottom: 12px")
     names = ["Параметр", "Культура", "Значение", "Единица", "Статус", "Источник"]
     table = ui.table(
         columns=[{"name": name, "label": name, "field": name, "align": "left"} for name in names],

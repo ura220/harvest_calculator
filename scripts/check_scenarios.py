@@ -10,8 +10,8 @@ SOURCE = "https://www.fedstat.ru/indicator/31533"
 YEARS = range(2015, 2025)
 SCENARIOS = ("Неблагоприятный", "Базовый", "Благоприятный")
 FIELDS = {
-    "winter_wheat": (100, "Центральная", "Безостая 100", "N80P60K40"),
-    "sunflower": (50, "Северная", "Раннеспелый гибрид или среднеспелый сорт", "N20P30"),
+    "winter_wheat": (100, "Центральная", "Обыкновенный чернозём", "Безостая 100", "N80P60K40"),
+    "sunflower": (50, "Северная", "Обыкновенный чернозём", "Раннеспелый гибрид или среднеспелый сорт", "N20P30"),
 }
 
 
@@ -55,10 +55,10 @@ def main():
         coeff[key] = row
 
     totals = {name: Decimal(0) for name in SCENARIOS}
-    for crop, (area, zone, variety, fertilizer) in FIELDS.items():
+    for crop, (area, *options) in FIELDS.items():
         values = series(rows, crop)
         base = round(mean(values[-5:]) / 10, 2)
-        for factor, option in zip(("zone", "variety", "fertilizer"), (zone, variety, fertilizer)):
+        for factor, option in zip(("zone", "soil", "variety", "fertilizer"), options):
             base *= Decimal(coeff[crop, factor, option]["coefficient"])
         for name, (q, k) in zip(SCENARIOS, factors(values)):
             row = coeff[crop, "weather", name]

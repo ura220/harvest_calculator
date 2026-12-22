@@ -1,6 +1,6 @@
 """Автотесты формул. Запуск: pytest"""
 
-from statistics import median
+from statistics import mean, median
 
 import pytest
 
@@ -41,6 +41,42 @@ def test_missing_factor_shows_range():
     notes = missing_data({**EXAMPLE[0], "zone": None})
     assert [note["title"] for note in notes] == ["Зона"]
     assert notes[0]["min"] < notes[0]["max"]
+
+
+SOIL_NAMES = {  # как почва называется в калькуляторе и чем заканчивается её название в таблице КубГАУ
+    "Обыкновенный чернозём": "Чернозёмы обыкновенные", "Типичный чернозём": "Чернозёмы типичные",
+    "Выщелоченный чернозём": "Чернозёмы выщелоченные", "Лугово-чернозёмная": "Лугово-чернозёмные",
+    "Уплотнённая лугово-чернозёмная": "уплотнённые", "Слитая лугово-чернозёмная": "слитые",
+}
+
+
+@pytest.mark.parametrize("crop, column", [("winter_wheat", "cereals_c_ha"), ("sunflower", "sunflower_c_ha")])
+def test_soil_coefficients_match_source(crop, column):
+    coefficients = COEFFICIENTS[crop]["soil"]
+    districts = {}
+    for row in read_csv("research/soil_actual_2015.csv"):
+        districts.setdefault(row["district"], {})[row["soil"]] = float(row[column])
+    ratios = {name: [] for name in SOIL_NAMES}
+    for district, yields in districts.items():
+        usual = yields.get("Чернозёмы обыкновенные")
+        if usual is None:  # Краснодар: обыкновенного чернозёма в таблице нет, оцениваем его через типичный
+            usual = yields.pop("Чернозёмы типичные") / coefficients["Типичный чернозём"]
+        for name, ending in SOIL_NAMES.items():
+            ratios[name] += [value / usual for soil, value in yields.items() if soil.endswith(ending)]
+    assert coefficients == {name: round(mean(values), 2) for name, values in ratios.items()}
+
+
+def test_soil_changes_only_its_field():
+    wheat, sunflower = EXAMPLE
+    farm = calc_farm([wheat, {**sunflower, "soil": "Уплотнённая лугово-чернозёмная"}])
+    assert [round(field["harvest"], 1) for field in farm["fields"]] == [719.2, 77.2]
+    assert round(farm["total"], 1) == 796.4
+
+
+def test_unknown_soil_gives_warning_and_neutral_factor():
+    unknown = {**EXAMPLE[0], "soil": None}
+    assert calc_field(unknown)["yield"] == calc_field(EXAMPLE[0])["yield"]
+    assert [note["title"] for note in missing_data(unknown)] == ["Почва"]
 
 
 def test_money():
