@@ -550,8 +550,7 @@ def draw_method():
 def draw_checks():
     for number, check in enumerate(run_checks(), start=1):
         html(f"<b>{number}. {check['title']}: {'пройдена' if check['passed'] else 'не пройдена'}</b><br>"
-             f"Ввод: {check['input']}<br>Ожидалось: {check['expected']}<br>Получено: {check['actual']}") \
-            .style("margin-bottom: 12px")
+             f"Ввод: {check['input']}").style("margin-bottom: 12px")
 
 
 def draw_table(names, rows):
