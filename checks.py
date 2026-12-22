@@ -8,27 +8,27 @@ from calc import calc_farm, missing_data, ru
 
 # Контрольный пример из docs/parameters.md
 EXAMPLE = [
-    {"name": "Поле 1", "crop": "winter_wheat", "area": 100, "zone": "Центральная",
-     "soil": "Обыкновенный чернозём", "variety": "Безостая 100", "fertilizer": "N80P60K40"},
-    {"name": "Поле 2", "crop": "sunflower", "area": 50, "zone": "Северная",
-     "soil": "Обыкновенный чернозём", "variety": "Раннеспелый гибрид или среднеспелый сорт", "fertilizer": "N20P30"},
+    {"name": "Поле 1", "area": 100, "soil": "Чернозём обыкновенный (Кубань)",
+     "humus": 3.8, "depth": 80, "clay": 62, "defect": "Нет",
+     "crop": "winter_wheat", "variety": "Безостая 100", "care": "Интенсивная"},
+    {"name": "Поле 2", "area": 50, "soil": "Чернозём выщелоченный (Кубань)",
+     "humus": 3.2, "depth": 100, "clay": 62, "defect": "Нет",
+     "crop": "sunflower", "variety": "Фортими", "care": "Интенсивная"},
 ]
 
 
 def describe(farm):
-    parts = [
-        f"{r['name']}: {ru(r['yield'], 2)} т/га, {ru(r['harvest'])} т" for r in farm["fields"]
-    ]
+    parts = [f"{r['name']}: {ru(r['yield'], 2)} т/га, {ru(r['harvest'])} т" for r in farm["fields"]]
     return "; ".join(parts) + f"; всего {ru(farm['total'])} т"
 
 
 def check_two_fields():
     return {
         "title": "Два участка с разными культурами",
-        "input": "Поле 1: пшеница, 100 га, центральная зона, обыкновенный чернозём, Безостая 100, N80P60K40. "
-                 "Поле 2: подсолнечник, 50 га, северная зона, обыкновенный чернозём, "
-                 "раннеспелый гибрид, N20P30",
-        "expected": "Поле 1: 7,19 т/га, 719,2 т; Поле 2: 2,17 т/га, 108,7 т; всего 827,9 т",
+        "input": "Поле 1: 100 га, обыкновенный чернозём Кубани (гумус 3,8 %, слой 80 см, глина 62 %), пшеница "
+                 "Безостая 100. Поле 2: 50 га, выщелоченный чернозём Кубани (3,2 %, 100 см, 62 %), подсолнечник "
+                 "Фортими. Агротехника интенсивная, год обычный",
+        "expected": "Поле 1: 5,40 т/га, 540,1 т; Поле 2: 2,50 т/га, 124,8 т; всего 664,8 т",
         "actual": describe(calc_farm(EXAMPLE)),
     }
 
@@ -39,24 +39,26 @@ def check_double_area():
     return {
         "title": "Площадь участка увеличена вдвое",
         "input": "Те же участки, площадь поля 1 изменена со 100 на 200 га",
-        "expected": "Поле 1: 7,19 т/га, 1 438,4 т; Поле 2: 2,17 т/га, 108,7 т; всего 1 547,1 т",
+        "expected": "Поле 1: 5,40 т/га, 1 080,1 т; Поле 2: 2,50 т/га, 124,8 т; всего 1 204,9 т",
         "actual": describe(calc_farm(doubled)),
     }
 
 
 def check_missing_data():
     field_1, field_2 = EXAMPLE
-    unknown = {**field_1, "variety": None}
-    farm = calc_farm([unknown, field_2])
-    notes = missing_data(unknown)
-    warning = " ".join(f"не указано: {n['title'].lower()}. {n['hint']}" for n in notes)
+    unknown = {**field_1, "soil": None, "humus": None, "depth": None, "clay": None, "defect": None}
+    warning = " ".join(
+        f"не указано: {n['title']}, {n['assumed']}, возможно от {ru(n['min'], 2)} до {ru(n['max'], 2)} т/га. {n['hint']}"
+        for n in missing_data(unknown)
+    )
     return {
         "title": "Часть данных отсутствует",
-        "input": "Те же участки, сорт пшеницы не указан",
-        "expected": "Поле 1: 6,85 т/га, 684,9 т; Поле 2: 2,17 т/га, 108,7 т; всего 793,7 т. "
-                    "Предупреждение: не указано: сорт. "
-                    "Уточните сорт или гибрид по документам на семена.",
-        "actual": f"{describe(farm)}. Предупреждение: {warning}",
+        "input": "Те же участки, тип почвы поля 1 не указан",
+        "expected": "Поле 1: 5,06 т/га, 505,5 т; Поле 2: 2,50 т/га, 124,8 т; всего 630,3 т. "
+                    "Предупреждение: не указано: тип почвы, взяли эталонную почву ГОСТа, "
+                    "возможно от 1,64 до 5,49 т/га. "
+                    "Уточните тип по материалам почвенного обследования или паспорту поля.",
+        "actual": f"{describe(calc_farm([unknown, field_2]))}. Предупреждение: {warning}",
     }
 
 

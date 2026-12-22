@@ -1,112 +1,112 @@
-"""Формулы калькулятора урожая. Интерфейса здесь нет, он в nicegui_app/app.py.
+"""Математическая модель урожая. Интерфейса здесь нет, он в nicegui_app/app.py.
 
-урожайность, т/га = база × зона × почва × сорт × удобрения × сезон
+урожайность, т/га = 3,32 × агротехника × климат × почва × культура × сорт
 сбор, т           = урожайность × площадь
 
-Все числа берутся из папки data/, источники описаны в docs/parameters.md.
+Формула и таблицы взяты из ГОСТ Р 70229-2022 «Почвы. Показатели качества почв».
+Статистики урожаев внутри нет. Модель знает только характеристики почв (soils.py),
+данные по культурам (crops.py) и полевые опыты по сортам (trials.py).
 """
 
-import csv
-from pathlib import Path
-from statistics import mean
+from math import prod
 
-DATA = Path(__file__).resolve().parent / "data"
+from crops import CROPS
+from soils import DEFECTS, REFERENCE_SOIL, SOILS
+from trials import local_varieties
 
-CROPS = {"winter_wheat": "Озимая пшеница", "sunflower": "Подсолнечник"}
-SCENARIOS = ["Неблагоприятный", "Базовый", "Благоприятный"]
-SEASONS = ["Засуха", *SCENARIOS]  # засуха: худший год за 2015–2024, вне основного диапазона
-BASE_YEARS = range(2020, 2025)
+BASE = 3.32  # т/га зерновых на эталонной почве при обычной агротехнике, ГОСТ
 
-# Поправки, которые зависят от участка. Сезон общий для всего хозяйства.
-# Зона говорит, где поле, а почва сравнивает его с обычным чернозёмом того же района.
-FACTORS = {"zone": "Зона", "soil": "Почва", "variety": "Сорт", "fertilizer": "Удобрения"}
+CARE = {"Обычная": 1.0, "Интенсивная": 1.4}  # агротехника, ГОСТ
 
-# Что посоветовать фермеру, если параметр не указан.
-HINTS = {
-    "zone": "Уточните природно-климатическую зону по району хозяйства.",
-    "soil": "Уточните тип почвы по материалам почвенного обследования или паспорту поля.",
-    "variety": "Уточните сорт или гибрид по документам на семена.",
-    "fertilizer": "Уточните дозы N, P и K по журналу работ или агрохимическому плану.",
-}
+# Доля от обычных осадков. ±20 % это примерно одно стандартное отклонение от года к году.
+WEATHER = {"Сухой год": 0.8, "Обычный год": 1.0, "Влажный год": 1.2}
+USUAL = "Обычный год"
 
+# Таблицы ГОСТа: (значение показателя, коэффициент). Между точками проводим прямую.
+HUMUS = [(1, .75), (1.5, .81), (2, .87), (2.5, .91), (3, .94), (3.5, .97), (4, 1.0), (4.5, 1.03), (5, 1.05),
+         (5.5, 1.08), (6, 1.10), (6.5, 1.12), (7, 1.14), (7.8, 1.16)]                       # гумус, %
+DEPTH = [(6, .44), (8, .52), (10, .58), (12, .64), (15, .72), (18, .78), (20, .82), (25, .87), (30, .92),
+         (40, .96), (50, 1.0), (60, 1.03), (70, 1.06), (80, 1.09), (90, 1.11), (100, 1.12), (124, 1.13)]  # см
+CLAY = [(1, .60), (2, .70), (3, .78), (5, .81), (7, .84), (10, .86), (20, .90), (30, .94), (40, .98), (50, 1.0),
+        (55, 1.01), (60, 1.0), (65, .98), (70, .96), (75, .93), (80, .90), (85, .86), (90, .82)]  # физ. глина, %
 
-# ---------- Загрузка данных ----------
-
-def read_csv(name):
-    with open(DATA / name, encoding="utf-8-sig", newline="") as file:
-        return list(csv.DictReader(file))
+COMPOSITION = {"humus": "Гумус, %", "depth": "Гумусовый слой, см", "clay": "Физическая глина, %"}
 
 
-def load_base():
-    """База: средняя урожайность фермеров края за 2020–2024 годы, т/га."""
-    rows = read_csv("krasnodar_yields.csv")
-    base = {}
-    for crop in CROPS:
-        values = [
-            float(row["yield_c_ha"]) for row in rows
-            if row["crop"] == crop
-            and row["farm_type"] == "farmers"
-            and int(row["year"]) in BASE_YEARS
-        ]
-        base[crop] = round(mean(values) / 10, 2)  # 1 т/га = 10 ц/га
-    return base
+# ---------- Множители ----------
+
+def interpolate(points, x):
+    """Значение по таблице. За краями таблицы берём крайнее значение."""
+    if x <= points[0][0]:
+        return points[0][1]
+    for (x1, y1), (x2, y2) in zip(points, points[1:]):
+        if x <= x2:
+            return y1 + (y2 - y1) * (x - x1) / (x2 - x1)
+    return points[-1][1]
 
 
-def load_coefficients():
-    """Поправки в виде coefficients[культура][параметр][вариант] = число."""
-    coefficients = {crop: {} for crop in CROPS}
-    for row in read_csv("coefficients.csv"):
-        if row["coefficient"]:  # у Тани поправки нет: источники противоречат друг другу
-            options = coefficients[row["crop"]].setdefault(row["factor"], {})
-            options[row["option"]] = float(row["coefficient"])
-    return coefficients
+def climate_factor(climate, rain_share=1.0):
+    """Климат зоны, где лежит почва: тепло × влага / континентальность. Эталон ГОСТа равен 1,00.
+
+    heat это сумма температур выше 10 °C, rain и evaporation это осадки и испаряемость за год, мм.
+    """
+    moisture = min(climate["rain"] * rain_share / climate["evaporation"], 1.1)
+    if moisture > 0.76:
+        correction = 0.20 - 0.6 * (1.1 - moisture)
+    elif moisture >= 0.35:
+        correction = 0
+    elif moisture >= 0.30:
+        correction = 0.35 - moisture
+    else:
+        correction = 0.05
+    potential = climate["heat"] * (moisture - correction) / (climate["continentality"] + 100)
+    return potential / 10
 
 
-def load_finance():
-    """Учебные цены и затраты: finance[культура][параметр] = (минимум, максимум)."""
-    finance = {}
-    for row in read_csv("prices_costs.csv"):
-        values = finance.setdefault(row["crop"], {})
-        values[row["parameter"]] = (float(row["min"]), float(row["max"]))
-    return finance
+def defect_factor(defect, crop):
+    """Недостаток почвы. Засоление и солонцеватость культуры переносят по-разному."""
+    value = DEFECTS[defect]
+    return value[crop] if isinstance(value, dict) else value
 
 
-def load_districts():
-    """В какой зоне находится район: districts[район] = зона."""
-    return {row["district"]: row["zone"] for row in read_csv("districts.csv")}
+def soil_parts(field):
+    """Из чего складывается оценка почвы: [(показатель, значение, коэффициент)]."""
+    soil = SOILS.get(field["soil"], REFERENCE_SOIL)
+    parts = []
+    for key, table in (("humus", HUMUS), ("depth", DEPTH), ("clay", CLAY)):
+        value = soil[key] if field.get(key) is None else field[key]
+        parts.append((COMPOSITION[key], value, interpolate(table, value)))
+    defect = field.get("defect") or soil["defect"]
+    parts.append(("Подтип", "", soil["subtype"]))
+    parts.append(("Недостаток", defect.lower(), defect_factor(defect, field["crop"])))
+    return parts
 
 
-BASE = load_base()
-COEFFICIENTS = load_coefficients()
-FINANCE = load_finance()
-DISTRICTS = load_districts()
+def soil_factor(field):
+    """Почва = гумус × глубина слоя × глина × подтип × недостаток."""
+    return prod(factor for _, _, factor in soil_parts(field))
 
 
 # ---------- Урожай ----------
 
-def calc_field(field, scenario="Базовый"):
-    """Прогноз по одному участку.
+def calc_field(field, weather=USUAL):
+    """Прогноз по одному полю.
 
-    field это словарь: name, crop, area, zone, soil, variety, fertilizer.
-    Если параметр равен None, берём 1,00 («типично для края») и предупреждаем.
+    field это словарь: name, area, soil, humus, depth, clay, defect, crop, variety, care.
+    None означает «не знаю»: берём обычное значение и записываем параметр в missing.
     """
-    options = COEFFICIENTS[field["crop"]]
-    steps = [("База", "среднее по фермерам края, 2020–2024", BASE[field["crop"]])]
-    missing = []
-
-    for factor, title in FACTORS.items():
-        choice = field.get(factor)
-        if choice is None:
-            steps.append((title, "не указано, принято 1,00", 1.0))
-            missing.append(factor)
-        else:
-            steps.append((title, choice, options[factor][choice]))
-    steps.append(("Сезон", scenario, options["weather"][scenario]))
-
-    yield_t_ha = 1.0
-    for _, _, value in steps:
-        yield_t_ha *= value
-
+    soil = SOILS.get(field["soil"], REFERENCE_SOIL)
+    crop = CROPS[field["crop"]]
+    variety, care = field.get("variety"), field.get("care")
+    steps = [
+        ("Норматив", "зерновые, эталонная почва", BASE),
+        ("Агротехника", care or "не указана, взята интенсивная", CARE[care or "Интенсивная"]),
+        ("Климат", f"{soil['zone']}, {weather.lower()}", climate_factor(soil["climate"], WEATHER[weather])),
+        ("Почва", field["soil"] or "не указана, взят эталон", soil_factor(field)),
+        ("Культура", crop["name"], crop["factor"]),
+        ("Сорт", variety or "не указан, взят типичный", crop["varieties"].get(variety, 1.0)),
+    ]
+    yield_t_ha = prod(value for _, _, value in steps)
     area = field.get("area")
     return {
         "name": field["name"],
@@ -115,16 +115,64 @@ def calc_field(field, scenario="Базовый"):
         "yield": yield_t_ha,
         "harvest": yield_t_ha * area if area else None,
         "steps": steps,
-        "missing": missing,
+        "missing": [key for key in ("soil", *COMPOSITION, "variety", "care") if field.get(key) is None],
     }
 
 
-def calc_farm(fields, scenario="Базовый"):
-    """Прогноз по всем участкам и общий сбор хозяйства."""
-    results = [calc_field(field, scenario) for field in fields]
-    total = sum(r["harvest"] for r in results if r["harvest"] is not None)
-    return {"fields": results, "total": total}
+def calc_farm(fields, weather=USUAL):
+    """Прогноз по всем полям и общий сбор хозяйства."""
+    results = [calc_field(field, weather) for field in fields]
+    return {"fields": results, "total": sum(r["harvest"] or 0 for r in results)}
 
+
+def compare_crops(field, weather=USUAL):
+    """Что даст это же поле под каждой культурой с типичным сортом."""
+    return {crop: calc_field({**field, "crop": crop, "variety": None}, weather) for crop in CROPS}
+
+
+def near_varieties(field):
+    """Сорта, испытанные рядом с почвой поля."""
+    return local_varieties(field["crop"], SOILS.get(field["soil"], REFERENCE_SOIL)["zone"])
+
+
+def compare_varieties(field, weather=USUAL):
+    """Урожайность каждого сорта, т/га. Сначала испытанные рядом, внутри группы от лучшего к худшему."""
+    near = near_varieties(field)
+    yields = {name: calc_field({**field, "variety": name}, weather)["yield"]
+              for name in CROPS[field["crop"]]["varieties"]}
+    return dict(sorted(yields.items(), key=lambda item: (item[0] not in near, -item[1])))
+
+
+def missing_data(field, weather=USUAL):
+    """Чего не хватает по полю, что мы приняли и как это может изменить урожайность."""
+    missing = calc_field(field, weather)["missing"]
+    empty = dict.fromkeys((*COMPOSITION, "defect"))
+    notes = []
+
+    def add(title, assumed, hint, variants):
+        yields = [calc_field({**field, **variant}, weather)["yield"] for variant in variants]
+        notes.append({"title": title, "assumed": assumed, "hint": hint,
+                      "min": min(yields, default=None), "max": max(yields, default=None)})
+
+    if "soil" in missing:
+        add("тип почвы", "взяли эталонную почву ГОСТа",
+            "Уточните тип по материалам почвенного обследования или паспорту поля.",
+            [{**empty, "soil": name} for name in SOILS])
+    else:
+        lacking = [COMPOSITION[key].split(",")[0].lower() for key in COMPOSITION if key in missing]
+        if lacking:
+            add("состав почвы (" + ", ".join(lacking) + ")", "взяли обычное значение для этого типа",
+                "Уточните по агрохимическому анализу.", [])
+    if "variety" in missing:
+        add("сорт", "взяли типичный сорт", "Уточните сорт или гибрид по документам на семена.",
+            [{"variety": name} for name in near_varieties(field)])
+    if "care" in missing:
+        add("агротехника", "взяли интенсивную", "Уточните, планируете ли полные дозы удобрений и защиту.",
+            [{"care": name} for name in CARE])
+    return notes
+
+
+# ---------- Итоги по культурам ----------
 
 def sum_by_crop(farm, key):
     """Сумма по культурам, key это "harvest" или "area". Поля без площади пропускаем."""
@@ -135,67 +183,46 @@ def sum_by_crop(farm, key):
     return totals
 
 
-def harvest_by_crop(farm):
-    """Сбор по культурам, т: их продают и хранят раздельно."""
-    return sum_by_crop(farm, "harvest")
-
-
-def missing_data(field, scenario="Базовый"):
-    """Чего не хватает по участку и как это может изменить урожайность.
-
-    Для каждого неизвестного параметра перебираем все варианты из справочника.
-    """
-    notes = []
-    for factor in calc_field(field, scenario)["missing"]:
-        variants = [
-            calc_field({**field, factor: option}, scenario)["yield"]
-            for option in COEFFICIENTS[field["crop"]][factor]
-        ]
-        notes.append({
-            "title": FACTORS[factor],
-            "hint": HINTS[factor],
-            "min": min(variants),
-            "max": max(variants),
-        })
-    return notes
-
-
-# ---------- Деньги (на урожай не влияют) ----------
-
-def calc_money(result, price, cost_per_ha, fixed_cost=0):
-    """Фиксированные затраты добавляются один раз к расходам на всю площадь."""
-    area = result["area"]
-    costs = cost_per_ha * area + fixed_cost
-    revenue = result["harvest"] * price
-    profit = revenue - costs
-    return {
-        "costs": costs,
-        "revenue": revenue,
-        "profit": profit,
-        "margin": profit / costs * 100 if costs else None,     # рентабельность, %
-        "break_even": costs / (area * price) if area and price else None,  # т/га
-        "break_even_tons": costs / price if price else None,
-    }
-
-
-def money_by_crop(farm, prices, costs_per_ha, fixed_costs):
-    """Сначала объединяем поля одной культуры, затем учитываем общие расходы."""
-    areas = sum_by_crop(farm, "area")
-    return {
-        crop: calc_money(
-            {"area": areas[crop], "harvest": tons},
-            prices[crop] or 0, costs_per_ha[crop] or 0, fixed_costs.get(crop) or 0,
-        )
-        for crop, tons in harvest_by_crop(farm).items()
-    }
-
-
-# ---------- Хранение ----------
+# ---------- Хранение, закупки, деньги (на урожай не влияют) ----------
 
 def calc_storage(harvest, capacity):
     """Сколько тонн поместится в своё хранилище и сколько разместить отдельно."""
     extra = max(harvest - capacity, 0)
     return {"stored": harvest - extra, "extra": extra, "free": max(capacity - harvest, 0)}
+
+
+def calc_purchases(crop, area, harvest, seed_rate):
+    """Семена на всю площадь и питание, которое урожай вынесет из почвы, т.
+
+    Вынос это верхняя граница закупки: часть питания вернётся с соломой, часть уже есть в почве.
+    """
+    return {
+        "seeds": seed_rate * area,
+        **{name: kg_per_t * harvest / 1000 for name, kg_per_t in CROPS[crop]["removal"].items()},
+    }
+
+
+def calc_money(area, harvest, price, cost_per_ha, fixed_cost=0):
+    """Общие затраты добавляются один раз к расходам на всю площадь культуры."""
+    costs = cost_per_ha * area + fixed_cost
+    revenue = harvest * price
+    return {
+        "costs": costs,
+        "revenue": revenue,
+        "profit": revenue - costs,
+        "break_even": costs / (area * price) if area and price else None,  # т/га, чтобы выйти в ноль
+    }
+
+
+def calc_crop(fields, crop, price, cost, fixed_cost, capacity):
+    """Одна культура на всех её полях: сбор, деньги и хранение в каждый год."""
+    years = {}
+    for weather in WEATHER:
+        farm = calc_farm(fields, weather)
+        area, tons = sum_by_crop(farm, "area")[crop], sum_by_crop(farm, "harvest")[crop]
+        years[weather] = {"area": area, "tons": tons, **calc_storage(tons, capacity),
+                          **calc_money(area, tons, price, cost, fixed_cost)}
+    return years
 
 
 # ---------- Вывод чисел ----------

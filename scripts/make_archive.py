@@ -1,7 +1,6 @@
-"""Собирает архив для сдачи: ../harvest_calculator_nicegui.zip
+"""Собирает архив для сдачи: ../harvest_calculator_gost.zip
 
-Ранний вариант с кукурузой (docs/model.md, docs/water.md, data/soil_yields.csv)
-и рабочий план команды в архив не входят.
+Файлы прошлой модели (data/, часть docs/ и scripts/) в архив не входят.
 Запуск: python scripts/make_archive.py
 """
 
@@ -11,16 +10,13 @@ from zipfile import ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 FILES = [
     "README.md", "requirements.txt",
-    "nicegui_app/app.py", "calc.py", "checks.py", "test_calc.py",
-    "scripts/check_scenarios.py",
-    "data/coefficients.csv", "data/krasnodar_yields.csv",
-    "data/krasnodar_weather_monthly.csv", "data/prices_costs.csv", "data/districts.csv",
-    "data/research/soil_actual_2015.csv", "data/research/soil_norms.csv",
+    "nicegui_app/app.py", "nicegui_app/icons.py", "calc.py", "soils.py", "crops.py", "trials.py", "checks.py", "test_calc.py",
+    "comparison/README.md", "comparison/compare.py", "comparison/rosstat.csv",
     "docs/parameters.md", "docs/checks.md", "docs/finance.md",
 ]
 
 if __name__ == "__main__":
-    target = ROOT.parent / "harvest_calculator_nicegui.zip"
+    target = ROOT.parent / "harvest_calculator_gost.zip"
     with ZipFile(target, "w", ZIP_DEFLATED) as archive:
         for name in FILES:
             archive.write(ROOT / name, f"harvest_calculator/{name}")

@@ -1,14 +1,17 @@
-"""Автотесты формул. Запуск: pytest"""
-
-from statistics import mean, median
+"""Автотесты модели. Запуск: pytest"""
 
 import pytest
 
 from calc import (
-    COEFFICIENTS, CROPS, DISTRICTS, SCENARIOS, SEASONS, calc_farm, calc_field,
-    calc_money, calc_storage, missing_data, money_by_crop, read_csv,
+    BASE, CARE, CLAY, COMPOSITION, DEPTH, HUMUS, USUAL, WEATHER, calc_crop, calc_farm, calc_field, calc_money,
+    calc_purchases, calc_storage, climate_factor, compare_crops, compare_varieties, interpolate, missing_data, soil_factor, sum_by_crop,
 )
 from checks import EXAMPLE, run_checks
+from crops import CROPS, SOURCES
+from soils import DEFECTS, SOILS
+from trials import TRIALS, local_varieties, variety_factors, variety_places
+
+WHEAT, SUNFLOWER = EXAMPLE
 
 
 @pytest.mark.parametrize("check", run_checks(), ids=lambda check: check["title"])
@@ -16,110 +19,124 @@ def test_required_checks(check):
     assert check["actual"] == check["expected"]
 
 
-def test_scenarios_match_docs():
-    totals = [round(calc_farm(EXAMPLE, scenario)["total"], 1) for scenario in SCENARIOS]
-    assert totals == [795.6, 827.9, 857.8]
+def test_control_example_by_hand():
+    """Те же поля, посчитанные без calc.py: числа вписаны прямо из таблиц ГОСТа и справочников."""
+    climate = 3949 * (646 / 940) / (162 + 100) / 10
+    wheat = 3.32 * 1.4 * climate * (.97 + .03 * .6) * 1.09 * (1 - .02 * .4) * 1.05
+    sunflower = 3.32 * 1.4 * climate * (.94 + .03 * .4) * 1.12 * (1 - .02 * .4) * .98 * .5 * 1.00
+    farm = calc_farm(EXAMPLE)
+    assert [field["yield"] for field in farm["fields"]] == pytest.approx([wheat, sunflower])
+    assert farm["total"] == pytest.approx(wheat * 100 + sunflower * 50)
 
 
-def test_drought_is_the_worst_of_ten_years():
-    for crop in CROPS:
-        yields = [
-            float(row["yield_c_ha"]) for row in read_csv("krasnodar_yields.csv")
-            if row["crop"] == crop and row["farm_type"] == "farmers" and 2015 <= int(row["year"]) <= 2024
-        ]
-        assert COEFFICIENTS[crop]["weather"]["Засуха"] == round(min(yields) / median(yields), 4)
-    assert round(calc_farm(EXAMPLE, "Засуха")["total"], 1) == 659.6
+def test_reference_soil_of_the_standard_gives_one():
+    """Эталон ГОСТа: гумус 4 %, слой 50 см, глина 50 %. Все коэффициенты равны 1."""
+    field = {**WHEAT, "humus": 4, "depth": 50, "clay": 50, "defect": "Нет"}
+    assert soil_factor(field) == pytest.approx(1)
 
 
-def test_unknown_area_gives_yield_without_harvest():
-    result = calc_field({**EXAMPLE[0], "area": None})
-    assert result["harvest"] is None
-    assert result["yield"] > 0
+@pytest.mark.parametrize("table, x, expected", [  # строки ГОСТа, которых нет среди узлов
+    (HUMUS, 3.8, .99), (HUMUS, 7.3, 1.15), (HUMUS, 12, 1.16), (DEPTH, 22, .84), (DEPTH, 35, .94), (DEPTH, 45, .98),
+    (DEPTH, 55, 1.02), (DEPTH, 65, 1.05), (DEPTH, 75, 1.07), (DEPTH, 150, 1.13), (CLAY, 15, .88), (CLAY, 25, .92),
+    (CLAY, 35, .96), (CLAY, 45, .99), (CLAY, 67, .97), (CLAY, 72, .95), (CLAY, 88, .84), (CLAY, 100, .82),
+])
+def test_interpolation_is_close_to_the_standard(table, x, expected):
+    assert interpolate(table, x) == pytest.approx(expected, abs=0.0101)
 
 
-def test_missing_factor_shows_range():
-    notes = missing_data({**EXAMPLE[0], "zone": None})
-    assert [note["title"] for note in notes] == ["Зона"]
-    assert notes[0]["min"] < notes[0]["max"]
+def test_climate_matches_published_value():
+    """КубГАУ приводит для центральной зоны края 10, у нас по метеостанциям 10,4."""
+    assert climate_factor(SOILS["Чернозём обыкновенный (Кубань)"]["climate"]) * 10 == pytest.approx(10, rel=0.05)
 
 
-SOIL_NAMES = {  # как почва называется в калькуляторе и чем заканчивается её название в таблице КубГАУ
-    "Обыкновенный чернозём": "Чернозёмы обыкновенные", "Типичный чернозём": "Чернозёмы типичные",
-    "Выщелоченный чернозём": "Чернозёмы выщелоченные", "Лугово-чернозёмная": "Лугово-чернозёмные",
-    "Уплотнённая лугово-чернозёмная": "уплотнённые", "Слитая лугово-чернозёмная": "слитые",
-}
+def test_climate_has_no_jumps():
+    zone = {"heat": 3000, "rain": 1, "evaporation": 1000, "continentality": 170}
+    values = [climate_factor({**zone, "rain": rain}) for rain in range(300, 1200)]
+    assert all(0 <= after - before < 0.02 for before, after in zip(values, values[1:]))
 
 
-@pytest.mark.parametrize("crop, column", [("winter_wheat", "cereals_c_ha"), ("sunflower", "sunflower_c_ha")])
-def test_soil_coefficients_match_source(crop, column):
-    coefficients = COEFFICIENTS[crop]["soil"]
-    districts = {}
-    for row in read_csv("research/soil_actual_2015.csv"):
-        districts.setdefault(row["district"], {})[row["soil"]] = float(row[column])
-    ratios = {name: [] for name in SOIL_NAMES}
-    for district, yields in districts.items():
-        usual = yields.get("Чернозёмы обыкновенные")
-        if usual is None:  # Краснодар: обыкновенного чернозёма в таблице нет, оцениваем его через типичный
-            usual = yields.pop("Чернозёмы типичные") / coefficients["Типичный чернозём"]
-        for name, ending in SOIL_NAMES.items():
-            ratios[name] += [value / usual for soil, value in yields.items() if soil.endswith(ending)]
-    assert coefficients == {name: round(mean(values), 2) for name, values in ratios.items()}
+@pytest.mark.parametrize("soil", SOILS)
+def test_more_rain_never_hurts_the_forecast(soil):
+    dry, usual, wet = (climate_factor(SOILS[soil]["climate"], share) for share in WEATHER.values())
+    assert dry <= usual <= wet
 
 
 def test_soil_changes_only_its_field():
-    wheat, sunflower = EXAMPLE
-    farm = calc_farm([wheat, {**sunflower, "soil": "Уплотнённая лугово-чернозёмная"}])
-    assert [round(field["harvest"], 1) for field in farm["fields"]] == [719.2, 77.2]
-    assert round(farm["total"], 1) == 796.4
+    changed = calc_farm([WHEAT, {**SUNFLOWER, "defect": "Уплотнение"}])["fields"]
+    assert changed[0]["harvest"] == pytest.approx(calc_field(WHEAT)["harvest"])
+    assert changed[1]["harvest"] == pytest.approx(calc_field(SUNFLOWER)["harvest"] * 0.9)
 
 
-def test_unknown_soil_gives_warning_and_neutral_factor():
-    unknown = {**EXAMPLE[0], "soil": None}
-    assert calc_field(unknown)["yield"] == calc_field(EXAMPLE[0])["yield"]
-    assert [note["title"] for note in missing_data(unknown)] == ["Почва"]
+def test_salt_hurts_wheat_more_than_sunflower():
+    def loss(crop):
+        salty = calc_field({**WHEAT, "crop": crop, "variety": None, "defect": "Засоление, среднее"})["yield"]
+        return salty / calc_field({**WHEAT, "crop": crop, "variety": None})["yield"]
+    assert loss("winter_wheat") == pytest.approx(0.7)
+    assert loss("sunflower") == pytest.approx(0.8)
 
 
-def test_money():
-    result = {"area": 100, "harvest": 700}
-    money = calc_money(result, price=9_000, cost_per_ha=45_000)
-    assert money["costs"] == 4_500_000
-    assert money["revenue"] == 6_300_000
-    assert money["profit"] == 1_800_000
-    assert money["margin"] == pytest.approx(40)
-    assert money["break_even"] == pytest.approx(5)
+def test_every_soil_and_crop_can_be_calculated():
+    for soil in SOILS:
+        for crop, result in compare_crops({**WHEAT, "soil": soil}).items():
+            assert result["yield"] > 0 and result["crop"] == crop
+    for defect in DEFECTS.values():
+        assert not isinstance(defect, dict) or set(defect) == set(CROPS)
 
 
-def test_fixed_cost_changes_profit_and_break_even():
-    result = {"area": 100, "harvest": 700}
-    money = calc_money(result, 9_000, 45_000, fixed_cost=90_000)
-    assert money["costs"] == 4_590_000
-    assert money["profit"] == 1_710_000
-    assert money["break_even_tons"] == 510
-    assert money["break_even"] == pytest.approx(5.1)
-    assert money["margin"] == pytest.approx(1_710_000 / 4_590_000 * 100)
+def test_every_variety_has_a_trial():
+    """Культура и сорт есть в списке, только если по ним есть полевой опыт."""
+    assert {test["crop"] for test in TRIALS} == set(CROPS)
+    for crop, data in CROPS.items():
+        assert all(variety_places(crop, variety) for variety in data["varieties"])
+    zones = {soil["zone"] for soil in SOILS.values()}
+    for test in TRIALS:
+        assert len(test["yields"]) >= 3 and test["link"].startswith("https://") and set(test["zones"]) <= zones
 
 
-@pytest.mark.parametrize("season", SEASONS)
-def test_fixed_cost_once_per_crop(season):
-    farm = calc_farm([*EXAMPLE, EXAMPLE[0], {**EXAMPLE[0], "area": None}], season)
-    prices = {"winter_wheat": 9_000, "sunflower": 21_750}
-    costs = {"winter_wheat": 45_000, "sunflower": 48_797}
-    before = money_by_crop(farm, prices, costs, {})
-    after = money_by_crop(farm, prices, costs, {"winter_wheat": 90_000})
-    assert after["winter_wheat"]["costs"] == 9_090_000
-    assert after["winter_wheat"]["break_even"] == pytest.approx(5.05)
-    assert after["winter_wheat"]["profit"] == pytest.approx(before["winter_wheat"]["profit"] - 90_000)
-    assert after["sunflower"] == before["sunflower"]
+def test_variety_factor_by_hand():
+    wheat = variety_factors("winter_wheat")
+    assert wheat["Безостая 100"] == round(6.43 / ((6.59 + 6.43 + 6.38 + 6.27 + 6.16 + 4.89) / 6), 2) == 1.05
+    # Таня была в двух опытах: 4,89 при среднем 6,12 и 6,24 при среднем 5,96
+    assert wheat["Таня"] == pytest.approx((4.89 / 6.12 + 6.24 / 5.96) / 2, abs=0.01)
+    assert compare_varieties(WHEAT)["Безостая 100"] == pytest.approx(calc_field(WHEAT)["yield"])
 
 
-def test_zero_price_and_missing_area():
-    farm = calc_farm([EXAMPLE[0], {**EXAMPLE[1], "area": None}])
-    money = money_by_crop(farm, {"winter_wheat": 0}, {"winter_wheat": 0},
-                          {"winter_wheat": 100, "sunflower": 500})
-    assert set(money) == {"winter_wheat"}
-    assert money["winter_wheat"]["profit"] == -100
-    assert money["winter_wheat"]["break_even"] is None
-    assert money["winter_wheat"]["break_even_tons"] is None
+def test_varieties_tested_nearby_go_first():
+    names = list(compare_varieties(WHEAT))
+    near = local_varieties("winter_wheat", "Кубань")
+    assert set(names[:len(near)]) == near and "Скипетр" not in near
+    assert len(names) == len(CROPS["winter_wheat"]["varieties"])
+    # В Черноземье опытов по ячменю нет: показываем все сорта
+    assert local_varieties("winter_barley", "Курская область") == set(CROPS["winter_barley"]["varieties"])
+
+
+def test_unknown_area_gives_yield_without_harvest():
+    result = calc_field({**WHEAT, "area": None})
+    assert result["harvest"] is None and result["yield"] > 0
+    assert calc_farm([{**WHEAT, "area": None}, SUNFLOWER])["total"] == calc_field(SUNFLOWER)["harvest"]
+
+
+@pytest.mark.parametrize("unknown, title", [
+    ({"soil": None, "humus": None, "depth": None, "clay": None, "defect": None}, "тип почвы"),
+    ({"humus": None}, "состав почвы (гумус)"), ({"variety": None}, "сорт"), ({"care": None}, "агротехника"),
+])
+def test_every_unknown_is_reported(unknown, title):
+    field = {**WHEAT, **unknown}
+    notes = missing_data(field)
+    assert [note["title"] for note in notes] == [title]
+    assert calc_field(field)["yield"] > 0
+    if notes[0]["min"] is not None:
+        assert notes[0]["min"] < notes[0]["max"]
+
+
+def test_empty_composition_means_usual_for_this_soil():
+    assert calc_field({**WHEAT, **dict.fromkeys(COMPOSITION)})["yield"] == pytest.approx(calc_field(WHEAT)["yield"])
+
+
+def test_care():
+    usual, intensive = (calc_field({**WHEAT, "care": care})["yield"] for care in CARE)
+    assert intensive / usual == pytest.approx(1.4)
+    assert BASE == 3.32
 
 
 def test_storage():
@@ -127,6 +144,34 @@ def test_storage():
     assert calc_storage(500, 600) == {"stored": 500, "extra": 0, "free": 100}
 
 
-def test_every_district_has_known_zone():
-    for crop in CROPS:
-        assert set(DISTRICTS.values()) == set(COEFFICIENTS[crop]["zone"])
+def test_purchases():
+    buy = calc_purchases("winter_wheat", area=100, harvest=500, seed_rate=210)
+    assert buy == pytest.approx({"seeds": 21_000, "N": 16.5, "P₂O₅": 5.2, "K₂O": 10.85})
+
+
+def test_money():
+    money = calc_money(area=100, harvest=700, price=9_000, cost_per_ha=45_000, fixed_cost=90_000)
+    assert money == pytest.approx({"costs": 4_590_000, "revenue": 6_300_000, "profit": 1_710_000, "break_even": 5.1})
+    assert calc_money(100, 700, price=0, cost_per_ha=0)["break_even"] is None
+
+
+def test_fields_of_one_crop_are_summed():
+    farm = calc_farm([WHEAT, WHEAT, SUNFLOWER, {**WHEAT, "area": None}])
+    assert sum_by_crop(farm, "area") == {"winter_wheat": 200, "sunflower": 50}
+    assert sum(sum_by_crop(farm, "harvest").values()) == pytest.approx(farm["total"])
+
+
+def test_crop_by_years():
+    years = calc_crop([WHEAT, WHEAT, SUNFLOWER], "winter_wheat", price=9_000, cost=45_377, fixed_cost=0, capacity=600)
+    assert list(years) == list(WEATHER)
+    assert years[USUAL]["tons"] == pytest.approx(2 * calc_field(WHEAT)["harvest"])
+    assert years[USUAL]["area"] == 200 and years[USUAL]["free"] == 0
+    assert years["Сухой год"]["profit"] < years[USUAL]["profit"] < years["Влажный год"]["profit"]
+
+
+def test_every_number_has_a_status():
+    for key in SOURCES:
+        for crop, data in CROPS.items():
+            assert key in data
+            assert not data[key] or crop in SOURCES[key] or "all" in SOURCES[key]
+    assert all(soil["status"] for soil in SOILS.values()) and USUAL in WEATHER
