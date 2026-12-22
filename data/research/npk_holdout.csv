@@ -1,0 +1,10 @@
+crop,source,variant,n,p2o5,k2o,control_t_ha,treated_t_ha
+winter_wheat,surovikino,2020,30,30,0,2.70,3.10
+winter_wheat,surovikino,2021,30,30,0,2.50,2.90
+winter_wheat,surovikino,2020,60,60,0,2.70,3.40
+winter_wheat,surovikino,2021,60,60,0,2.50,3.20
+sunflower,engels,2020,0,30,0,1.19,1.45
+sunflower,engels,2020,30,30,0,1.19,1.62
+sunflower,engels,2020,60,60,0,1.19,1.69
+sunflower,popov,N60P60K60,60,60,60,1.70,2.55
+sunflower,popov,N60P60K60+N30,90,60,60,1.70,2.94
