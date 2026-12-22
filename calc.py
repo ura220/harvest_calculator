@@ -125,13 +125,18 @@ def calc_farm(fields, scenario="Базовый"):
     return {"fields": results, "total": total}
 
 
-def harvest_by_crop(farm):
-    """Сбор по культурам, т: их продают и хранят раздельно."""
+def sum_by_crop(farm, key):
+    """Сумма по культурам, key это "harvest" или "area". Поля без площади пропускаем."""
     totals = {}
     for result in farm["fields"]:
         if result["harvest"] is not None:
-            totals[result["crop"]] = totals.get(result["crop"], 0) + result["harvest"]
+            totals[result["crop"]] = totals.get(result["crop"], 0) + result[key]
     return totals
+
+
+def harvest_by_crop(farm):
+    """Сбор по культурам, т: их продают и хранят раздельно."""
+    return sum_by_crop(farm, "harvest")
 
 
 def missing_data(field, scenario="Базовый"):
@@ -174,11 +179,7 @@ def calc_money(result, price, cost_per_ha, fixed_cost=0):
 
 def money_by_crop(farm, prices, costs_per_ha, fixed_costs):
     """Сначала объединяем поля одной культуры, затем учитываем общие расходы."""
-    areas = {}
-    for field in farm["fields"]:
-        if field["harvest"] is not None:
-            crop = field["crop"]
-            areas[crop] = areas.get(crop, 0) + field["area"]
+    areas = sum_by_crop(farm, "area")
     return {
         crop: calc_money(
             {"area": areas[crop], "harvest": tons},
