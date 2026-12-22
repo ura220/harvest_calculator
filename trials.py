@@ -24,8 +24,7 @@ def trial(crop, zones, place, about, link, yields):
 
 TRIALS = [
     trial("winter_wheat", KUBAN, "Краснодар", "КубГАУ, один сезон 2022–2023",
-          "https://cyberleninka.ru/article/n/sravnitelnaya-otsenka-srednespelyh-i-srednerannih-sortov-ozimoy-"
-          "pshenitsy-v-usloviyah-tsentralnoy-zony-krasnodarskogo-kraya-1",
+          "https://www.agroyug.ru/magazine/pdf-mailing/sravnitelnaya-ocenka-srednespelyh-i-srednerannih.pdf",
           {"Тимирязевка 150": 6.59, "Безостая 100": 6.43, "Степь": 6.38, "Жива": 6.27, "Курс": 6.16, "Таня": 4.89}),
     trial("winter_wheat", KUBAN, "Майкоп", "МГТУ, 2021–2023, среднее по трём предшественникам",
           "https://journals.rcsi.science/1991-6639/article/download/255999/234554",

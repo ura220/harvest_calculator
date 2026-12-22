@@ -8,7 +8,7 @@
 данные по культурам (crops.py) и полевые опыты по сортам (trials.py).
 """
 
-from math import prod
+from math import isfinite, prod
 
 from crops import CROPS
 from soils import DEFECTS, REFERENCE_SOIL, SOILS
@@ -31,6 +31,62 @@ CLAY = [(1, .60), (2, .70), (3, .78), (5, .81), (7, .84), (10, .86), (20, .90), 
         (55, 1.01), (60, 1.0), (65, .98), (70, .96), (75, .93), (80, .90), (85, .86), (90, .82)]  # физ. глина, %
 
 COMPOSITION = {"humus": "Гумус, %", "depth": "Гумусовый слой, см", "clay": "Физическая глина, %"}
+SOIL_TABLES = {"humus": HUMUS, "depth": DEPTH, "clay": CLAY}
+
+
+def soil_errors(field):
+    """Ошибки физического диапазона. Пропуски заполняются из справочника."""
+    errors = []
+    for key in COMPOSITION:
+        value = field.get(key)
+        if value is None:
+            continue
+        if key == "depth":
+            if not isfinite(value) or value < 0:
+                errors.append("Укажите толщину слоя в сантиметрах от нуля.")
+        elif not isfinite(value) or not 0 <= value <= 100:
+            errors.append("Гумус должен быть от 0 до 100 %." if key == "humus"
+                          else "Физическая глина должна быть от 0 до 100 %.")
+    return errors
+
+
+def area_error(field):
+    area = field.get("area")
+    if area is not None and (not isfinite(area) or area < 0):
+        return "Укажите площадь больше нуля."
+    return ""
+
+
+def input_errors(field):
+    """Проверка введённых значений перед расчётом, без подстановки пропусков."""
+    errors = soil_errors(field)
+    if error := area_error(field):
+        errors.append(error)
+    return errors
+
+
+def field_problem(field):
+    """Почему участок нельзя включить в общий сбор."""
+    if errors := input_errors(field):
+        return " ".join(errors)
+    if not field.get("crop"):
+        return "Выберите культуру."
+    if not field.get("area"):
+        return "Укажите площадь больше нуля."
+    return ""
+
+
+def soil_warnings(field):
+    """Допустимые значения, для которых таблица ограничивает коэффициент."""
+    notes = []
+    for key, table in SOIL_TABLES.items():
+        value = field.get(key)
+        low, high = table[0][0], table[-1][0]
+        if value is not None and not low <= value <= high:
+            name, unit = COMPOSITION[key].split(", ")
+            limit = low if value < low else high
+            notes.append(f"{name} вне диапазона таблицы. Взят коэффициент для {str(limit).replace('.', ',')} {unit}.")
+    return notes
 
 
 # ---------- Множители ----------
@@ -72,8 +128,10 @@ def defect_factor(defect, crop):
 def soil_parts(field):
     """Из чего складывается оценка почвы: [(показатель, значение, коэффициент)]."""
     soil = SOILS.get(field["soil"], REFERENCE_SOIL)
+    if errors := soil_errors(field):
+        raise ValueError(" ".join(errors))
     parts = []
-    for key, table in (("humus", HUMUS), ("depth", DEPTH), ("clay", CLAY)):
+    for key, table in SOIL_TABLES.items():
         value = soil[key] if field.get(key) is None else field[key]
         parts.append((COMPOSITION[key], value, interpolate(table, value)))
     defect = field.get("defect") or soil["defect"]
@@ -107,6 +165,8 @@ def calc_field(field, weather=USUAL):
         ("Сорт", variety or "не указан, взят типичный", crop["varieties"].get(variety, 1.0)),
     ]
     yield_t_ha = prod(value for _, _, value in steps)
+    if error := area_error(field):
+        raise ValueError(error)
     area = field.get("area")
     return {
         "name": field["name"],
@@ -155,7 +215,7 @@ def missing_data(field, weather=USUAL):
                       "min": min(yields, default=None), "max": max(yields, default=None)})
 
     if "soil" in missing:
-        add("тип почвы", "взяли эталонную почву ГОСТа",
+        add("тип почвы", "взяли эталонную почву ГОСТа и климат Кубани",
             "Уточните тип по материалам почвенного обследования или паспорту поля.",
             [{**empty, "soil": name} for name in SOILS])
     else:
@@ -205,11 +265,11 @@ def calc_purchases(crop, area, harvest, seed_rate):
 def calc_money(area, harvest, price, cost_per_ha, fixed_cost=0):
     """Общие затраты добавляются один раз к расходам на всю площадь культуры."""
     costs = cost_per_ha * area + fixed_cost
-    revenue = harvest * price
+    revenue = harvest * price if price is not None else None
     return {
         "costs": costs,
         "revenue": revenue,
-        "profit": revenue - costs,
+        "profit": revenue - costs if revenue is not None else None,
         "break_even": costs / (area * price) if area and price else None,  # т/га, чтобы выйти в ноль
     }
 

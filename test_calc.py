@@ -4,7 +4,8 @@ import pytest
 
 from calc import (
     BASE, CARE, CLAY, COMPOSITION, DEPTH, HUMUS, USUAL, WEATHER, calc_crop, calc_farm, calc_field, calc_money,
-    calc_purchases, calc_storage, climate_factor, compare_crops, compare_varieties, interpolate, missing_data, soil_factor, sum_by_crop,
+    calc_purchases, calc_storage, climate_factor, compare_crops, compare_varieties, field_problem, interpolate,
+    missing_data, soil_factor, soil_warnings, sum_by_crop,
 )
 from checks import EXAMPLE, run_checks
 from crops import CROPS, SOURCES
@@ -175,3 +176,48 @@ def test_every_number_has_a_status():
             assert key in data
             assert not data[key] or crop in SOURCES[key] or "all" in SOURCES[key]
     assert all(soil["status"] for soil in SOILS.values()) and USUAL in WEATHER
+
+
+@pytest.mark.parametrize("key, value", [
+    ("humus", 105), ("humus", -0.1), ("clay", 100.1), ("clay", -1), ("depth", -1),
+    ("humus", float("nan")), ("area", float("inf")), ("area", -10),
+])
+def test_bad_input_is_excluded_before_forecasting(key, value):
+    field = {**WHEAT, key: value}
+    assert field_problem(field)
+    with pytest.raises(ValueError):
+        calc_field(field)
+
+
+@pytest.mark.parametrize("key, value, limit", [("humus", 9, 7.8), ("depth", 150, 124), ("clay", 0, 1)])
+def test_outside_table_reports_limit(key, value, limit):
+    field = {**WHEAT, key: value}
+    assert not field_problem(field)
+    assert str(limit).replace(".", ",") in soil_warnings(field)[0]
+    assert calc_field(field)["yield"] == calc_field({**field, key: limit})["yield"]
+    assert not soil_warnings({**field, key: limit})
+
+
+@pytest.mark.parametrize("area", [None, 0])
+def test_partial_farm_identifies_the_excluded_field(area):
+    fields = [{**WHEAT, "area": area}, SUNFLOWER]
+    assert "площадь" in field_problem(fields[0])
+    valid = [field for field in fields if not field_problem(field)]
+    assert valid == [SUNFLOWER]
+    assert calc_farm(valid)["total"] == pytest.approx(124.7640183)
+
+
+def test_missing_soil_discloses_climate():
+    assert "климат Кубани" in missing_data({**WHEAT, "soil": None})[0]["assumed"]
+
+
+def test_missing_price_and_zero_price_are_distinct():
+    def scenario(price):
+        return calc_crop(EXAMPLE, "winter_wheat", price, 45_377, 100_000, 600)[USUAL]
+
+    blank, zero, normal = (scenario(price) for price in (None, 0, 9_000))
+    assert blank["profit"] is blank["revenue"] is blank["break_even"] is None
+    assert zero["break_even"] is None and zero["revenue"] == 0
+    assert zero["profit"] == -4_637_700 and normal["profit"] > 0
+    assert blank["tons"] == zero["tons"] == normal["tons"]
+    assert blank["free"] == zero["free"] == normal["free"]
