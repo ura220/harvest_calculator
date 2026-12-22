@@ -30,6 +30,7 @@ VERDICTS = ["Не окупится даже во влажный год", "Оку
             "Не окупится только в сухой год", "Окупится даже в сухой год"]
 MONEY = {"price": "Цена, ₽/т", "cost": "Затраты, ₽/га", "fixed_cost": "Разовые, ₽", "capacity": "Склад, т",
          "seed_rate": "Высев, кг/га"}
+NUTRIENTS = {"N": "азот", "P₂O₅": "фосфор", "K₂O": "калий"}
 FONTS = ('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700'
          '&family=Sofia+Sans+Extra+Condensed:wght@800;900&display=swap">')
 
@@ -75,7 +76,6 @@ body { background: #fff; color: var(--ink); font: 16px/1.45 "Golos Text", "Segoe
 .closed { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 2px 14px; padding-bottom: 18px;
           border-bottom: 1px solid var(--line); font-size: 15px; }
 .key { width: 26px; height: 26px; border-radius: 6px; }
-.example { align-items: center; padding: 12px 14px 12px 18px; background: #EEF0EA; border-radius: 10px; }
 .field { flex: 1 0 auto; padding: 40px 48px; display: flex; flex-direction: column; justify-content: space-between;
          gap: 28px; font-size: 17px;
          background-image: repeating-linear-gradient(101deg, rgba(31,26,23,.06) 0 3px, transparent 3px 28px); }
@@ -134,10 +134,10 @@ def signed(tons):
     return ("+" if round(tons) > 0 else "") + ru(tons, 0) + " т"
 
 
-def versus_standard(value):
-    """1,07 превращает в «на 7 % лучше эталона ГОСТа»."""
-    percent = round((value - 1) * 100)
-    return f"на {abs(percent)} % {'лучше' if percent > 0 else 'хуже'} эталона ГОСТа" if percent else "как эталон ГОСТа"
+def as_percent(factor):
+    """1,07 превращает в «+7 %», а 0,84 в «−16 %»."""
+    percent = round((factor - 1) * 100)
+    return f"{'+' if percent > 0 else '−' if percent < 0 else ''}{abs(percent)} %"
 
 
 # ---------- Что ввёл фермер ----------
@@ -259,14 +259,13 @@ def page():
     @ui.refreshable
     def draw_intro():
         if state["example"]:
-            with ui.element("div").classes("ends example"):
-                html("<b>Это пример.</b> Числа не ваши.")
-                button("Ввести свои поля", lambda: rebuild(**new_state()), "main")
+            with ui.element("div"):
+                button("Ввести свои данные", lambda: rebuild(**new_state()), "main")
         if is_farm(state):
             html("Поля из примера" if state["example"] else "Ваши поля", "b", tag="h1")
             return
         with ui.element("div").classes("stack"):
-            html("Сколько тонн соберёте с поля?", "big-title", tag="h1")
+            html("Какой урожай даст поле?", "big-title", tag="h1")
             if not counted(state):
                 html("Прогноз до посева для любого поля. Ответьте на три вопроса, остальное можно уточнить потом.") \
                     .style("font-size: 18px; color: #45403B")
@@ -281,8 +280,8 @@ def page():
             for note in soil_warnings(field):
                 html(note, "notice")
             steps = steps_of({**field, "crop": field["crop"] or "winter_wheat"}, state["weather"])
-            html(f"Почва {versus_standard(steps['Почва'])}. Климат берём по зоне: {SOILS[field['soil']]['zone']}, "
-                 f"он {versus_standard(steps['Климат'])}.", "soft")
+            html(f"Почва даёт {as_percent(steps['Почва'])} к нормативу ГОСТа, "
+                 f"климат ({SOILS[field['soil']]['zone']}) {as_percent(steps['Климат'])}.", "soft")
             return
         text = "Тип почвы указан в агрохимическом паспорте поля."
         if field["soil_choice"] and field["crop"]:
@@ -324,8 +323,6 @@ def page():
             other = "Интенсивная" if field["care"] == "Обычная" else "Обычная"
             tons = calc_field({**field, "care": other}, state["weather"])["harvest"] - now
             draw_choice(field, "care", "Агротехника", f"{other.lower()}: {signed(tons)}", {name: name for name in CARE})
-        elif not field["area"] or not field["crop"]:
-            html("Сорт и агротехнику спросим после прогноза. Если не знаете, возьмём типичный сорт и интенсивную агротехнику.", "soft")
         if several or (ready and state["money_on"]):
             with ui.element("div").style("display: flex; gap: 12px"):
                 if ready:
@@ -420,7 +417,6 @@ def page():
             return
         with ui.element("div").classes("stack"):
             html("Деньги, склад и закупки", "b")
-            html("Подставили учебные числа. Замените своими.", "soft")
             for crop in filter(crops.__contains__, CROPS):
                 html(f'<span style="color: {CROPS[crop]["color"]}">■</span> {CROPS[crop]["name"]}')
                 with ui.element("div").classes("three"):
@@ -537,8 +533,8 @@ def page():
                 buy = calc_purchases(crop, now["area"], now["tons"], state["seed_rate"][crop] or 0)
                 seeds = buy.pop("seeds")
                 seeds = f"{ru(seeds / 1000)} т" if seeds >= 1000 else f"{ru(seeds, 0)} кг"
-                html(f"Купить семян: {seeds}. С урожаем уйдёт из почвы "
-                     + ", ".join(f"{name} {ru(tons)} т" for name, tons in buy.items()) + ".")
+                html(f"Купить семян: {seeds}. С урожаем уйдёт из почвы: "
+                     + ", ".join(f"{NUTRIENTS[name]} {ru(tons)} т" for name, tons in buy.items()) + ".")
 
     def draw_whole_farm():
         fields = counted(state)
@@ -589,7 +585,6 @@ def page():
 
     with ui.element("header").classes("head"):
         html("Калькулятор урожая", "b", tag="span")
-        html("Прогноз по почве и культуре", "soft", tag="span")
     with ui.element("main").classes("split"):
         with ui.element("section").classes("form"):
             draw_form()
@@ -609,7 +604,8 @@ def draw_method():
     html("Урожайность = 3,32 т/га × агротехника × климат × почва × культура × сорт. Сбор = урожайность × площадь.<br>"
          "3,32 т/га это норматив ГОСТ Р 70229-2022 для зерновых на эталонной почве. Коэффициенты почвы, климата и "
          "агротехники из того же ГОСТа. Климат берём по зоне, где лежит почва. В сухой год осадков на 20 % меньше "
-         "обычного, во влажный на 20 % больше. Урожаев прошлых лет в расчёте нет.")
+         "обычного, во влажный на 20 % больше. Урожаев прошлых лет в расчёте нет.<br>"
+         "Фосфор и калий, которые уйдут с урожаем, указаны в пересчёте на P₂O₅ и K₂O, как в удобрениях.")
     parts = [f"{title.split(',')[0].lower()} {ru(factor, 3)}" for title, _, factor in soil_parts(EXAMPLE[0])[:3]]
     html(f"Пример, 100 га пшеницы: {formula(EXAMPLE[0], USUAL)}. Почва: {' × '.join(parts)}.")
 
