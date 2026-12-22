@@ -12,15 +12,28 @@ from scripts.soil_example import read
 @dataclass(frozen=True)
 class Pair:
     source: str
-    before: float  # минимум NPK в контрольном варианте
-    after: float   # минимум NPK после внесения
+    initial: tuple[float, float, float]  # индексы N, P₂O₅, K₂O в контроле
+    treated: tuple[float, float, float]  # те же индексы после внесения
     control: float  # т/га
     actual: float   # т/га
+
+    @property
+    def before(self):
+        return min(self.initial)
+
+    @property
+    def after(self):
+        return min(self.treated)
 
     @property
     def group(self):
         # Независимость публикаций КубГАУ не установлена. Исключаем обе сразу.
         return "kuban" if self.source in ("kuban1", "kuban2") else self.source
+
+
+def indices(crop, dose, profile=(*PRESET, 1.25)):
+    amounts = supply(crop, dose, profile[:3], density_g_cm3=profile[3])
+    return amounts["n"], amounts["p2o5"], amounts["k2o"]
 
 
 def observations(crop, use_ranges=False):
@@ -32,27 +45,26 @@ def observations(crop, use_ranges=False):
             continue
         profile = tuple(map(mean, ranges)) if use_ranges and ranges else (*PRESET, 1.25)
         dose = tuple(float(row[k]) for k in ("n", "p2o5", "k2o"))
-        before, after = (min(supply(crop, d, profile[:3], density_g_cm3=profile[3]).values())
-                         for d in (control, dose))
+        before, after = (indices(crop, d, profile) for d in (control, dose))
         yield Pair(source, before, after, float(row["control_t_ha"]), float(row["treated_t_ha"]))
 
     series = {name: TRIAL[crop, name] for name in DOSES[crop]}
     sources = {"kuban1": series, "kuban2": WHEAT_COMPARISON} if crop == "winter_wheat" else {"veter": series}
     for source, yields in sources.items():
-        before = min(supply(crop, (0, 0, 0)).values())
+        before = indices(crop, (0, 0, 0))
         for name, dose in DOSES[crop].items():
             if name != "Без удобрений":
-                after = min(supply(crop, dose).values())
+                after = indices(crop, dose)
                 yield Pair(source, before, after, yields["Без удобрений"], yields[name])
 
 
 def external_pairs(crop):
     """Дополнительные опыты без подбора. Везде дан контроль без удобрений."""
-    before = min(supply(crop, (0, 0, 0)).values())
+    before = indices(crop, (0, 0, 0))
     for row in read("npk_holdout.csv"):
         if row["crop"] == crop:
             dose = tuple(float(row[k]) for k in ("n", "p2o5", "k2o"))
-            after = min(supply(crop, dose).values())
+            after = indices(crop, dose)
             yield Pair(row["source"], before, after, float(row["control_t_ha"]), float(row["treated_t_ha"]))
 
 
