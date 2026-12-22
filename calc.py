@@ -221,7 +221,9 @@ def missing_data(field, weather=USUAL):
     else:
         lacking = [COMPOSITION[key].split(",")[0].lower() for key in COMPOSITION if key in missing]
         if lacking:
-            add("состав почвы (" + ", ".join(lacking) + ")", "взяли обычное значение для этого типа",
+            assumed = "взяли обычное значение для этого типа" if field["soil"] in SOILS \
+                else "взяли значение эталонной почвы ГОСТа"
+            add("состав почвы (" + ", ".join(lacking) + ")", assumed,
                 "Уточните по агрохимическому анализу.", [])
     if "variety" in missing:
         add("сорт", "взяли типичный сорт", "Уточните сорт или гибрид по документам на семена.",
@@ -243,7 +245,7 @@ def sum_by_crop(farm, key):
     return totals
 
 
-# ---------- Хранение, закупки, деньги (на урожай не влияют) ----------
+# ---------- Хранение, вынос питания, деньги (на урожай не влияют) ----------
 
 def calc_storage(harvest, capacity):
     """Сколько тонн поместится в своё хранилище и сколько разместить отдельно."""
@@ -251,15 +253,12 @@ def calc_storage(harvest, capacity):
     return {"stored": harvest - extra, "extra": extra, "free": max(capacity - harvest, 0)}
 
 
-def calc_purchases(crop, area, harvest, seed_rate):
-    """Семена на всю площадь и питание, которое урожай вынесет из почвы, т.
+def calc_removal(crop, harvest):
+    """Питание, которое урожай вынесет из почвы, т.
 
-    Вынос это верхняя граница закупки: часть питания вернётся с соломой, часть уже есть в почве.
+    Это верхняя граница закупки удобрений: часть питания вернётся с соломой, часть уже есть в почве.
     """
-    return {
-        "seeds": seed_rate * area,
-        **{name: kg_per_t * harvest / 1000 for name, kg_per_t in CROPS[crop]["removal"].items()},
-    }
+    return {name: kg_per_t * harvest / 1000 for name, kg_per_t in CROPS[crop]["removal"].items()}
 
 
 def calc_money(area, harvest, price, cost_per_ha, fixed_cost=0):

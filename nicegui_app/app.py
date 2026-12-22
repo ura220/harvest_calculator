@@ -15,21 +15,21 @@ from nicegui import ui
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from calc import (
-    CARE, COMPOSITION, USUAL, WEATHER, calc_crop, calc_field, calc_purchases, compare_crops, compare_varieties,
+    CARE, COMPOSITION, USUAL, WEATHER, calc_crop, calc_field, calc_removal, compare_crops, compare_varieties,
     area_error, field_problem, input_errors, missing_data, near_varieties, ru, soil_parts, soil_warnings,
 )
 from checks import EXAMPLE, run_checks
 from crops import CROPS, SOURCES
 from icons import ICONS
-from soils import DEFECTS, SOILS, STATIONS
+from soils import DEFECTS, OWN_SOIL, REFERENCE_SOIL, SOILS, STATIONS
 from trials import TRIALS, variety_places
 
 UNKNOWN = "Не знаю"
+MANUAL = "Ввести вручную"
 IN_YEAR = dict(zip(WEATHER, ("в сухой год", "в обычный год", "во влажный год")))
 VERDICTS = ["Не окупится даже во влажный год", "Окупится только во влажный год",
             "Не окупится только в сухой год", "Окупится даже в сухой год"]
-MONEY = {"price": "Цена, ₽/т", "cost": "Затраты, ₽/га", "fixed_cost": "Разовые, ₽", "capacity": "Склад, т",
-         "seed_rate": "Высев, кг/га"}
+MONEY = {"price": "Цена, ₽/т", "cost": "Затраты, ₽/га", "fixed_cost": "Разовые, ₽", "capacity": "Склад, т"}
 NUTRIENTS = {"N": "азот", "P₂O₅": "фосфор", "K₂O": "калий"}
 FONTS = ('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700'
          '&family=Sofia+Sans+Extra+Condensed:wght@800;900&display=swap">')
@@ -143,9 +143,9 @@ def as_percent(factor):
 # ---------- Что ввёл фермер ----------
 
 def new_field():
-    """Пустое поле. soil_choice это ответ в списке: ещё не выбран, «Не знаю» или тип почвы."""
+    """Пустое поле. soil_choice это ответ в списке: ещё не выбран, «Не знаю», «Ввести вручную» или тип почвы."""
     return {"name": "", "soil_choice": None, "soil": None, **dict.fromkeys(COMPOSITION), "defect": "Нет",
-            "area": None, "crop": None, "variety": None, "care": None}
+            "area": None, "crop": None, "variety": None, "care": "Интенсивная"}
 
 
 def new_state():
@@ -200,7 +200,8 @@ def gaps(field, weather):
     """Чего фермер не указал и что мы взяли вместо этого."""
     notes = [f"{note['title']}, {note['assumed']}" for note in missing_data(field, weather)]
     missing = f"Не указано: {', '.join(notes)}." if notes else ""
-    return " ".join(filter(None, [missing, *soil_warnings(field)]))
+    climate = "Климат взяли для Кубани." if field["soil"] == OWN_SOIL else ""
+    return " ".join(filter(None, [missing, climate, *soil_warnings(field)]))
 
 
 def crop_result(state, crop):
@@ -279,9 +280,12 @@ def page():
         if field["soil"]:
             for note in soil_warnings(field):
                 html(note, "notice")
+            if field["soil"] == OWN_SOIL and any(field[key] is None for key in COMPOSITION):
+                html("Впишите состав из агрохимического паспорта. Пока поле пустое, берём значение эталона ГОСТа.", "soft")
+            zone = SOILS.get(field["soil"], REFERENCE_SOIL)["zone"]
             steps = steps_of({**field, "crop": field["crop"] or "winter_wheat"}, state["weather"])
             html(f"Почва даёт {as_percent(steps['Почва'])} к нормативу ГОСТа, "
-                 f"климат ({SOILS[field['soil']]['zone']}) {as_percent(steps['Климат'])}.", "soft")
+                 f"климат ({zone}) {as_percent(steps['Климат'])}.", "soft")
             return
         text = "Тип почвы указан в агрохимическом паспорте поля."
         if field["soil_choice"] and field["crop"]:
@@ -318,8 +322,9 @@ def page():
             effect = f"{signed(now - typical)} к типичному сорту" if field["variety"] \
                 else f"изменит на {signed(min(tons))}…{signed(max(tons))}"
             draw_choice(field, "variety", "Сорт", effect,
-                        {name: f"{name}, {ru(value, 2)} т/га ({variety_places(field['crop'], name)})"
-                         for name, value in varieties.items()})
+                        {None: "Типичный сорт", **{
+                            name: f"{name}, {ru(value, 2)} т/га ({variety_places(field['crop'], name)})"
+                            for name, value in varieties.items()}})
             other = "Интенсивная" if field["care"] == "Обычная" else "Обычная"
             tons = calc_field({**field, "care": other}, state["weather"])["harvest"] - now
             draw_choice(field, "care", "Агротехника", f"{other.lower()}: {signed(tons)}", {name: name for name in CARE})
@@ -333,7 +338,7 @@ def page():
     def draw_choice(field, key, title, effect, options):
         with ui.element("div").classes("two"):
             html(f'{title}<br><span class="soft num">{effect}</span>')
-            ui.select({None: UNKNOWN, **options}, value=field[key], on_change=setter(field, key, rebuild),
+            ui.select(options, value=field[key], on_change=setter(field, key, rebuild),
                       with_input=len(options) > 2) \
                 .props(f'outlined dense aria-label="{title}"')
 
@@ -342,16 +347,16 @@ def page():
         rebuild(active=None if is_farm(state) else 0)
 
     def change_soil(field, choice):
-        """Новый тип почвы: подставляем его обычный состав."""
+        """Новый тип почвы: подставляем его обычный состав. При ручном вводе состав пустой."""
         soil = SOILS.get(choice, {})
-        change(field, soil_choice=choice, soil=choice if soil else None, defect=soil.get("defect", "Нет"),
+        change(field, soil_choice=choice, soil=OWN_SOIL if choice == MANUAL else choice if soil else None, defect=soil.get("defect", "Нет"),
                **{key: soil.get(key) for key in COMPOSITION})
 
     def draw_open(field):
         with ui.element("div").classes("stack"):
             html("<i>1.</i> Какая почва?", "step")
             options = {None: "Выберите"} if not field["soil_choice"] else {}
-            ui.select({**options, UNKNOWN: UNKNOWN, **{name: name for name in SOILS}}, value=field["soil_choice"],
+            ui.select({**options, UNKNOWN: UNKNOWN, MANUAL: MANUAL, **{name: name for name in SOILS}}, value=field["soil_choice"],
                       on_change=lambda event: change_soil(field, event.value)) \
                 .props('outlined aria-label="Какая почва?"').classes("large")
             if field["soil"]:
@@ -359,6 +364,7 @@ def page():
                     for key, title in {"humus": "Гумус, %", "depth": "Слой, см", "clay": "Глина, %"}.items():
                         with caption(title):
                             ui.number(value=field[key], step=0.1 if key == "humus" else 1,
+                                      placeholder=short(SOILS.get(field["soil"], REFERENCE_SOIL)[key]),
                                       on_change=setter(field, key, update)) \
                                 .props(f'outlined dense aria-label="{COMPOSITION[key]}"')
                     with caption("Недостаток"):
@@ -402,7 +408,7 @@ def page():
             return
         with ui.element("div").style("display: flex; flex-wrap: wrap; gap: 12px"):
             if not state["money_on"]:
-                button("Деньги, склад и закупки", lambda: rebuild(money_on=True, active=None), "main")
+                button("Деньги и склад", lambda: rebuild(money_on=True, active=None), "main")
             if len(state["fields"]) < 8:
                 button("Добавить поле", add_field)
 
@@ -416,7 +422,7 @@ def page():
         if not state["money_on"] or not crops:
             return
         with ui.element("div").classes("stack"):
-            html("Деньги, склад и закупки", "b")
+            html("Деньги и склад", "b")
             for crop in filter(crops.__contains__, CROPS):
                 html(f'<span style="color: {CROPS[crop]["color"]}">■</span> {CROPS[crop]["name"]}')
                 with ui.element("div").classes("three"):
@@ -457,7 +463,6 @@ def page():
                     html(f'<span>{weather}</span><span class="bar">{bar}</span>', "year").style("cursor: default")
             with ui.element("div").style("display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px"):
                 button("Показать на примере", lambda: rebuild(**example_state()), "light")
-                html("100 га пшеницы и 50 га подсолнечника")
 
     def draw_single(field):
         """Одно поле: тонны крупно и три года полосами."""
@@ -530,11 +535,9 @@ def page():
                 else:
                     html(f"Выручка {rub(now['revenue'])}, затраты {rub(now['costs'])}, окупается с "
                          f"{ru(now['break_even'], 2)} т/га. {place}")
-                buy = calc_purchases(crop, now["area"], now["tons"], state["seed_rate"][crop] or 0)
-                seeds = buy.pop("seeds")
-                seeds = f"{ru(seeds / 1000)} т" if seeds >= 1000 else f"{ru(seeds, 0)} кг"
-                html(f"Купить семян: {seeds}. С урожаем уйдёт из почвы: "
-                     + ", ".join(f"{NUTRIENTS[name]} {ru(tons)} т" for name, tons in buy.items()) + ".")
+                removal = calc_removal(crop, now["tons"])
+                html("С урожаем уйдёт из почвы: "
+                     + ", ".join(f"{NUTRIENTS[name]} {ru(tons)} т" for name, tons in removal.items()) + ".")
 
     def draw_whole_farm():
         fields = counted(state)
@@ -638,7 +641,7 @@ def draw_soils():
 
 def draw_sources():
     parameters = {"factor": ("Урожайность к зерновым", "множитель", 1),
-                  "seed_rate": ("Норма высева", "кг/га", 1), "removal": ("Вынос питания", "кг/т", 1),
+                  "removal": ("Вынос питания", "кг/т", 1),
                   "price": ("Цена", "₽/т", 0), "cost": ("Затраты", "₽/га", 0)}
     rows = [["Опыт по сортам", CROPS[test["crop"]]["name"], "; ".join(
         f"{name}: {ru(value, 2)}" for name, value in test["yields"].items()), "т/га",

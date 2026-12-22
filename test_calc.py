@@ -4,12 +4,12 @@ import pytest
 
 from calc import (
     BASE, CARE, CLAY, COMPOSITION, DEPTH, HUMUS, USUAL, WEATHER, calc_crop, calc_farm, calc_field, calc_money,
-    calc_purchases, calc_storage, climate_factor, compare_crops, compare_varieties, field_problem, interpolate,
+    calc_removal, calc_storage, climate_factor, compare_crops, compare_varieties, field_problem, interpolate,
     missing_data, soil_factor, soil_warnings, sum_by_crop,
 )
 from checks import EXAMPLE, run_checks
 from crops import CROPS, SOURCES
-from soils import DEFECTS, SOILS
+from soils import DEFECTS, OWN_SOIL, SOILS
 from trials import TRIALS, local_varieties, variety_factors, variety_places
 
 WHEAT, SUNFLOWER = EXAMPLE
@@ -134,6 +134,17 @@ def test_empty_composition_means_usual_for_this_soil():
     assert calc_field({**WHEAT, **dict.fromkeys(COMPOSITION)})["yield"] == pytest.approx(calc_field(WHEAT)["yield"])
 
 
+def test_own_soil_uses_entered_composition():
+    """Почва, вписанная вручную, считается по своему составу. Пропуски берём у эталона ГОСТа."""
+    known = "Чернозём обыкновенный (Кубань)"
+    composition = {key: SOILS[known][key] for key in COMPOSITION}
+    own = {**WHEAT, "soil": OWN_SOIL, "defect": "Нет"}
+    assert soil_factor({**own, **composition}) == pytest.approx(soil_factor({**own, **composition, "soil": known}))
+    empty = {**own, **dict.fromkeys(COMPOSITION)}
+    assert soil_factor(empty) == pytest.approx(1)
+    assert "эталонной почвы" in missing_data(empty)[0]["assumed"]
+
+
 def test_care():
     usual, intensive = (calc_field({**WHEAT, "care": care})["yield"] for care in CARE)
     assert intensive / usual == pytest.approx(1.4)
@@ -145,9 +156,8 @@ def test_storage():
     assert calc_storage(500, 600) == {"stored": 500, "extra": 0, "free": 100}
 
 
-def test_purchases():
-    buy = calc_purchases("winter_wheat", area=100, harvest=500, seed_rate=210)
-    assert buy == pytest.approx({"seeds": 21_000, "N": 16.5, "P₂O₅": 5.2, "K₂O": 10.85})
+def test_removal():
+    assert calc_removal("winter_wheat", harvest=500) == pytest.approx({"N": 16.5, "P₂O₅": 5.2, "K₂O": 10.85})
 
 
 def test_money():
