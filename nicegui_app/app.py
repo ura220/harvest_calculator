@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from calc import (
     BASE, COEFFICIENTS, CROPS, DISTRICTS, FACTORS, FINANCE, SEASONS,
-    calc_farm, calc_money, calc_storage, harvest_by_crop, missing_data, read_csv, ru,
+    calc_farm, calc_storage, harvest_by_crop, missing_data, money_by_crop, read_csv, ru,
 )
 from checks import EXAMPLE, run_checks
 
@@ -44,9 +44,6 @@ body { background: var(--page); color: var(--ink);
 .answer { flex: 1 1 480px; padding: 30px 0 34px; }
 .answer .big { font-size: clamp(44px, 6vw, 76px); line-height: 1.02; font-weight: 600; letter-spacing: -.02em; }
 .answer .line { font-size: 19px; line-height: 1.45; max-width: 34em; }
-.what-if { background: #fff; color: var(--ink); border-radius: 8px; padding: 11px 18px; font-weight: 600;
-           margin-top: 18px; cursor: pointer; border: 0; font-size: 16px; }
-.what-if:hover { background: #ffe9d9; }
 .farm { display: flex; align-items: flex-end; gap: 14px; min-height: 250px; }
 .plot { text-align: left; font-size: 14px; line-height: 1.3; }
 .plot-soil { margin-top: 8px; border-radius: 6px 6px 0 0;
@@ -86,7 +83,8 @@ h2 { font-size: 25px; line-height: 1.2; font-weight: 600; margin: 0 0 14px; lett
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .crop-card { padding: 18px 20px; }
 .crop-title { font-size: 19px; font-weight: 600; margin-bottom: 10px; }
-.triple { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.cost-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.cost-inputs .q-field { width: 100%; }
 .facts { display: grid; grid-template-columns: 1fr auto; gap: 7px 16px; margin-top: 16px; }
 .loss { color: #a3271b; font-weight: 600; }
 
@@ -98,17 +96,21 @@ h2 { font-size: 25px; line-height: 1.2; font-weight: 600; margin: 0 0 14px; lett
 .chain .total { background: var(--ink); color: #fff; }
 .chain .total small { color: #c7d2da; }
 .case { width: 100%; padding: 16px 18px; margin-bottom: 10px; line-height: 1.5; }
-.ok { color: #1c7044; font-weight: 600; }
 .q-tab-panels { background: none; }
 .q-tab-panel { padding: 16px 0 0; }
 
 @media (max-width: 1000px) {
   .field-row { grid-template-columns: 1fr 1fr; }
   .field-out { text-align: left; }
-  .pair, .triple { grid-template-columns: 1fr; }
+  .pair { grid-template-columns: minmax(0, 1fr); }
   .season-row { grid-template-columns: 1fr auto; }
   .season-row .bar { grid-column: 1 / -1; }
   .season-head { display: none; }
+}
+@media (max-width: 560px) {
+  .cost-inputs { grid-template-columns: minmax(0, 1fr); }
+  .facts { grid-template-columns: 1fr; gap: 2px; }
+  .facts .right { text-align: left; margin-bottom: 8px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 """
@@ -144,6 +146,7 @@ def start_state():
         "fields": [new_field(0), new_field(1)],
         "price": {crop: sum(FINANCE[crop]["price"]) / 2 for crop in CROPS},
         "cost": {crop: FINANCE[crop]["cost_per_ha"][0] for crop in CROPS},
+        "fixed_cost": {crop: 0 for crop in CROPS},
         "capacity": {"winter_wheat": 600, "sunflower": 120},
     }
 
@@ -151,15 +154,12 @@ def start_state():
 def season_result(state, season):
     """Всё, что показываем по одному сезону: урожай, деньги и хранение."""
     farm = calc_farm(state["fields"], season)
-    profit = {}
-    for result in farm["fields"]:
-        if result["harvest"] is not None:
-            crop = result["crop"]
-            money = calc_money(result, state["price"][crop] or 0, state["cost"][crop] or 0)
-            profit[crop] = profit.get(crop, 0) + money["profit"]
+    money = money_by_crop(farm, state["price"], state["cost"], state["fixed_cost"])
+    profit = {crop: values["profit"] for crop, values in money.items()}
     harvest = harvest_by_crop(farm)
     extra = {crop: calc_storage(tons, state["capacity"][crop] or 0)["extra"] for crop, tons in harvest.items()}
-    return {"farm": farm, "total": farm["total"], "harvest": harvest, "profit": profit, "extra": extra}
+    return {"farm": farm, "total": farm["total"], "harvest": harvest, "profit": profit,
+            "money": money, "extra": extra}
 
 
 def answer_lines(result):
@@ -239,9 +239,6 @@ def page():
                     ui.label(f"Это на {ru(abs(change))} т {word}, чем в базовый сезон.").classes("line num")
                 for line in answer_lines(result):
                     ui.label(line).classes("line num")
-                other = "Базовый" if season == "Засуха" else "Засуха"
-                with ui.element("button").classes("what-if").on("click", lambda: set_season(other)):
-                    ui.label("А если засуха?" if other == "Засуха" else "Вернуть базовый сезон")
 
         with ui.element("div").classes("sky-body"):
             with ui.element("div").style("flex: 1 1 560px"):
@@ -377,7 +374,7 @@ def page():
         # --- Сезоны ---
 
         with ui.element("section"):
-            ui.html("<h2>Что изменит погода</h2>", sanitize=False)
+            ui.html("<h2>Погода</h2>", sanitize=False)
 
             @ui.refreshable
             def draw_seasons():
@@ -424,8 +421,10 @@ def page():
                     number.set_value(FINANCE[crop][event.value][0])
 
             with ui.row().classes("items-center gap-4").style("margin-bottom: 14px"):
-                ui.label("Цены и затраты учебные, на урожай они не влияют. Подставить затраты:").classes("soft")
+                ui.label("Цены и затраты учебные. Выберите уровень затрат на гектар").classes("soft")
                 ui.toggle(COST_LEVELS, value="cost_per_ha", on_change=set_cost_level).props("no-caps unelevated")
+            ui.label("Фиксированные затраты укажите одной суммой на все поля культуры за сезон, "
+                     "например за доставку техники.").classes("soft").style("margin-bottom: 14px")
 
             @ui.refreshable
             def draw_crop_facts(crop):
@@ -434,20 +433,30 @@ def page():
                     ui.label("Эта культура не посеяна или у поля нет площади.").classes("soft").style("margin-top: 16px")
                     return
                 tons, profit, extra = result["harvest"][crop], result["profit"][crop], result["extra"][crop]
-                price, cost = state["price"][crop], state["cost"][crop]
+                money = result["money"][crop]
                 free = calc_storage(tons, state["capacity"][crop] or 0)["free"]
                 with ui.element("div").classes("facts num"):
                     ui.label("Сбор")
                     ui.label(f"{ru(tons)} т").classes("right")
+                    ui.label("Всего затрат")
+                    ui.label(f"{ru(money['costs'], 0)} ₽").classes("right")
+                    ui.label("Выручка")
+                    ui.label(f"{ru(money['revenue'], 0)} ₽").classes("right")
                     ui.label("Прибыль" if profit >= 0 else "Убыток")
                     ui.label(rub(abs(profit))).classes("right" + (" loss" if profit < 0 else ""))
-                    ui.label("Урожайность, при которой выходим в ноль")
-                    ui.label(f"{ru((cost or 0) / price, 2)} т/га" if price else "нужна цена").classes("right")
+                    ui.label("Минимальный урожай для окупа")
+                    if money["break_even_tons"] is None:
+                        ui.label("нужна цена").classes("right")
+                    else:
+                        ui.label(f"{ru(money['break_even_tons'])} т ({ru(money['break_even'], 2)} т/га)").classes("right")
                     ui.label("Разместить отдельно" if extra else "Останется места")
                     ui.label(f"{ru(extra or free)} т").classes("right" + (" loss" if extra else ""))
                     if extra:
                         low, high = FINANCE["any"]["storage"]
-                        ui.label("Элеватор, за месяц")
+                        ui.label("Хранение на элеваторе за месяц").tooltip(
+                            f"За {ru(extra)} т сверх вместимости своего склада по тарифу "
+                            f"{ru(low, 0)}–{ru(high, 0)} ₽/т. В затраты автоматически не входит."
+                        )
                         ui.label(f"{ru(extra * low, 0)}–{ru(extra * high, 0)} ₽").classes("right")
 
             with ui.element("div").classes("pair"):
@@ -455,21 +464,23 @@ def page():
                     with ui.element("div").classes("panel crop-card"):
                         ui.html(f'<span class="key" style="background:{COLORS[crop]}"></span>{title}',
                                 sanitize=False).classes("crop-title")
-                        with ui.element("div").classes("triple"):
+                        with ui.element("div").classes("cost-inputs"):
                             ui.number("Цена, ₽/т", value=state["price"][crop], min=0, step=100,
                                       on_change=setter(state["price"], crop)).props("outlined dense")
+                            ui.number("Хранилище, т", value=state["capacity"][crop], min=0, step=50,
+                                      on_change=setter(state["capacity"], crop)).props("outlined dense")
                             cost_inputs[crop] = ui.number(
                                 "Затраты, ₽/га", value=state["cost"][crop], min=0, step=1000,
                                 on_change=setter(state["cost"], crop)).props("outlined dense")
-                            ui.number("Хранилище, т", value=state["capacity"][crop], min=0, step=50,
-                                      on_change=setter(state["capacity"], crop)).props("outlined dense")
+                            ui.number("Фиксированные затраты, ₽", value=state["fixed_cost"][crop], min=0, step=1000,
+                                      on_change=setter(state["fixed_cost"], crop)).props("outlined dense")
                         draw_crop_facts(crop)
 
         # --- Подробности для проверки ---
 
         with ui.element("section").style("padding-bottom: 60px"):
             with ui.tabs().props("no-caps align=left dense") as tabs:
-                for name in ("Как посчитано", "Проверки", "Источники", "Почему не нейросеть"):
+                for name in ("Как посчитано", "Проверки", "Источники"):
                     ui.tab(name)
 
             @ui.refreshable
@@ -496,8 +507,6 @@ def page():
                     draw_checks()
                 with ui.tab_panel("Источники"):
                     draw_sources()
-                with ui.tab_panel("Почему не нейросеть"):
-                    draw_why_formula()
 
     draw_plots()
 
@@ -511,10 +520,7 @@ def draw_checks():
         with ui.element("div").classes("panel case num"):
             ui.label(f"{number}. {check['title']}").style("font-weight: 600")
             ui.label(f"Входные данные: {check['input']}")
-            ui.label(f"Ожидаемый результат: {check['expected']}")
-            ui.label(f"Фактический результат: {check['actual']}")
-            ui.label("Проверка пройдена" if check["passed"] else "Проверка не пройдена") \
-                .classes("ok" if check["passed"] else "loss")
+            ui.label(f"Результат: {check['actual']}")
 
 
 def draw_sources():
@@ -532,7 +538,10 @@ def draw_sources():
     }
     units = {"rub/t": "₽/т", "rub/ha": "₽/га", "rub/t/month": "₽/т в месяц", "t/m3": "т/м³"}
 
-    rows = [["Площадь уборки", "любая", "ввод", "га", "Данные фермера", ""]]
+    rows = [
+        ["Площадь уборки", "любая", "ввод", "га", "Данные фермера", ""],
+        ["Фиксированные затраты", "любая", "ввод", "₽ за сезон", "Данные фермера по культуре", ""],
+    ]
     for crop, value in BASE.items():
         rows.append(["База", CROPS[crop], ru(value, 2), "т/га", "Расчёт по Росстату, среднее за 2020–2024",
                      "https://www.fedstat.ru/indicator/31533"])
@@ -550,6 +559,9 @@ def draw_sources():
     ui.label("Район определяет зону по списку из закона края № 725-КЗ. Площадь, район, сорт и удобрения входят "
              "в расчёт напрямую, сезон задаёт сценарий, а цены и затраты на урожай не влияют.") \
         .classes("soft").style("margin-bottom: 10px")
+    ui.label("Допущение — правило, которое мы выбрали для расчёта. Например, за коэффициент 1,00 "
+             "для зоны взяли среднее норм Северной и Центральной зон. "
+             "Сами нормы приведены в источнике.").classes("soft").style("margin-bottom: 12px")
     names = ["Параметр", "Культура", "Значение", "Единица", "Статус", "Источник"]
     table = ui.table(
         columns=[{"name": name, "label": name, "field": name, "align": "left"} for name in names],
@@ -561,25 +573,6 @@ def draw_sources():
           <a v-if="props.value" :href="props.value" target="_blank" style="text-decoration: underline">открыть</a>
         </q-td>
     """)
-
-
-def draw_why_formula():
-    with ui.element("div").classes("panel case num").style("max-width: 60em"):
-        ui.label("Мы проверили модель и отказались от неё").style("font-weight: 600")
-        ui.label("Линейная регрессия предсказывала урожай подсолнечника по температуре июля. "
-                 "Училась она на 2010–2024 годах, а проверяли её на двух следующих.")
-        ui.table(
-            columns=[{"name": n, "label": n, "field": n, "align": "left"}
-                     for n in ("Год", "Прогноз модели, ц/га", "Собрали, ц/га")],
-            rows=[
-                {"Год": "2025, засушливый", "Прогноз модели, ц/га": "21,1", "Собрали, ц/га": "14,3"},
-                {"Год": "2026", "Прогноз модели, ц/га": "27,1", "Собрали, ц/га": "26,7"},
-            ],
-        ).props("flat dense").style("margin: 10px 0")
-        ui.label("В засушливый год модель ошиблась почти в полтора раза, а фермеру прогноз нужнее всего именно тогда. "
-                 "Данных по отдельным полям в открытом доступе мы не нашли, поэтому считаем по формуле, "
-                 "где виден каждый множитель.")
-        ui.label("Собранный урожай за 2025 и 2026 годы: оперативные данные края.").classes("soft")
 
 
 if __name__ in {"__main__", "__mp_main__"}:

@@ -4,7 +4,10 @@ from statistics import median
 
 import pytest
 
-from calc import COEFFICIENTS, CROPS, DISTRICTS, SCENARIOS, calc_farm, calc_field, calc_money, calc_storage, missing_data, read_csv
+from calc import (
+    COEFFICIENTS, CROPS, DISTRICTS, SCENARIOS, SEASONS, calc_farm, calc_field,
+    calc_money, calc_storage, missing_data, money_by_crop, read_csv,
+)
 from checks import EXAMPLE, run_checks
 
 
@@ -48,6 +51,39 @@ def test_money():
     assert money["profit"] == 1_800_000
     assert money["margin"] == pytest.approx(40)
     assert money["break_even"] == pytest.approx(5)
+
+
+def test_fixed_cost_changes_profit_and_break_even():
+    result = {"area": 100, "harvest": 700}
+    money = calc_money(result, 9_000, 45_000, fixed_cost=90_000)
+    assert money["costs"] == 4_590_000
+    assert money["profit"] == 1_710_000
+    assert money["break_even_tons"] == 510
+    assert money["break_even"] == pytest.approx(5.1)
+    assert money["margin"] == pytest.approx(1_710_000 / 4_590_000 * 100)
+
+
+@pytest.mark.parametrize("season", SEASONS)
+def test_fixed_cost_once_per_crop(season):
+    farm = calc_farm([*EXAMPLE, EXAMPLE[0], {**EXAMPLE[0], "area": None}], season)
+    prices = {"winter_wheat": 9_000, "sunflower": 21_750}
+    costs = {"winter_wheat": 45_000, "sunflower": 48_797}
+    before = money_by_crop(farm, prices, costs, {})
+    after = money_by_crop(farm, prices, costs, {"winter_wheat": 90_000})
+    assert after["winter_wheat"]["costs"] == 9_090_000
+    assert after["winter_wheat"]["break_even"] == pytest.approx(5.05)
+    assert after["winter_wheat"]["profit"] == pytest.approx(before["winter_wheat"]["profit"] - 90_000)
+    assert after["sunflower"] == before["sunflower"]
+
+
+def test_zero_price_and_missing_area():
+    farm = calc_farm([EXAMPLE[0], {**EXAMPLE[1], "area": None}])
+    money = money_by_crop(farm, {"winter_wheat": 0}, {"winter_wheat": 0},
+                          {"winter_wheat": 100, "sunflower": 500})
+    assert set(money) == {"winter_wheat"}
+    assert money["winter_wheat"]["profit"] == -100
+    assert money["winter_wheat"]["break_even"] is None
+    assert money["winter_wheat"]["break_even_tons"] is None
 
 
 def test_storage():

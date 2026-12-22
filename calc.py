@@ -156,9 +156,10 @@ def missing_data(field, scenario="Базовый"):
 
 # ---------- Деньги (на урожай не влияют) ----------
 
-def calc_money(result, price, cost_per_ha):
-    """Затраты, выручка и прибыль участка при продаже всего урожая, ₽."""
-    costs = cost_per_ha * result["area"]
+def calc_money(result, price, cost_per_ha, fixed_cost=0):
+    """Фиксированные затраты добавляются один раз к расходам на всю площадь."""
+    area = result["area"]
+    costs = cost_per_ha * area + fixed_cost
     revenue = result["harvest"] * price
     profit = revenue - costs
     return {
@@ -166,7 +167,24 @@ def calc_money(result, price, cost_per_ha):
         "revenue": revenue,
         "profit": profit,
         "margin": profit / costs * 100 if costs else None,     # рентабельность, %
-        "break_even": cost_per_ha / price if price else None,  # безубыточность, т/га
+        "break_even": costs / (area * price) if area and price else None,  # т/га
+        "break_even_tons": costs / price if price else None,
+    }
+
+
+def money_by_crop(farm, prices, costs_per_ha, fixed_costs):
+    """Сначала объединяем поля одной культуры, затем учитываем общие расходы."""
+    areas = {}
+    for field in farm["fields"]:
+        if field["harvest"] is not None:
+            crop = field["crop"]
+            areas[crop] = areas.get(crop, 0) + field["area"]
+    return {
+        crop: calc_money(
+            {"area": areas[crop], "harvest": tons},
+            prices[crop] or 0, costs_per_ha[crop] or 0, fixed_costs.get(crop) or 0,
+        )
+        for crop, tons in harvest_by_crop(farm).items()
     }
 
 
