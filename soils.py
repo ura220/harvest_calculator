@@ -1,7 +1,7 @@
 """Характеристики почв: состав и климат зоны, где такая почва лежит.
 
 Урожаев здесь нет. Состав это обычное значение для пашни, фермер может вписать своё.
-Источники: ЕГРПР (реестр почв), КубГАУ (монография), Алябина и др. (классы мощности и глины),
+Источники: ЕГРПР (реестр почв), КубГАУ (диссертация З. Р. Шеуджен, 2019), Алябина и др. (классы мощности и глины),
 «Агрохимия» 2021 № 3 (гумус пашни по областям). Подробно в docs/parameters.md.
 """
 
@@ -9,7 +9,13 @@ EGRPR = "https://egrpr.esoil.ru/content/soils/soil{}.html"
 KUBSAU = "https://kubsau.ru/upload/iblock/e0a/e0a25e8ed7fabc822ced9503f58c7090.pdf"
 CLASSES = "https://files.soil-db.ru/files2/raschet_normativnoj_urozhajnosti.pdf"
 HUMUS_CENTRE = "https://sciencejournals.ru/view-article/?j=agro&y=2021&v=0&n=3&a=Agro2103011Lukin"
-STATIONS = "http://www.pogodaiklimat.ru/climate.php"
+STATION = "http://www.pogodaiklimat.ru/climate/{}.htm"
+STATIONS = {  # зона: номера метеостанций, месячные нормы лежат в comparison/climate.csv
+    "Кубань": (34927, 34824), "Курская область": (34009,), "Липецкая область": (27928,), "Воронежская область": (34123,),
+    "Тульская область": (27719,), "Ростовская область": (34730,), "Саратовское Заволжье": (34186,),
+    "Волгоградская область": (34561,), "Рязанская область": (27730,), "Орловская область": (27906,),
+    "Московская область": (27612,),
+}
 
 
 def climate(heat, rain, evaporation, continentality):
@@ -17,18 +23,23 @@ def climate(heat, rain, evaporation, continentality):
     return {"heat": heat, "rain": rain, "evaporation": evaporation, "continentality": continentality}
 
 
-# Климат посчитан по нормам метеостанций зоны, формулы в docs/parameters.md
+# Климат посчитан по нормам метеостанций зоны: comparison/climate.py, формулы в docs/parameters.md
 KUBAN = climate(3949, 646, 940, 162)      # Краснодар и Приморско-Ахтарск, среднее
-KURSK = climate(2670, 631, 695, 153)
-ELETS = climate(2635, 562, 671, 156)      # Липецкая область
-VORONEZH = climate(2833, 572, 733, 158)
-TULA = climate(2368, 615, 592, 148)
-ROSTOV = climate(3522, 609, 941, 170)
-ERSHOV = climate(2950, 378, 921, 191)     # Саратовское Заволжье
-VOLGOGRAD = climate(3503, 390, 1149, 187)
-RYAZAN = climate(2398, 594, 604, 150)
-OREL = climate(2520, 625, 614, 148)
-MOSCOW = climate(2367, 712, 551, 142)
+KURSK = climate(2670, 631, 695, 153)      # Курск
+ELETS = climate(2635, 562, 671, 156)      # Елец, Липецкая область
+VORONEZH = climate(2833, 572, 733, 158)   # Воронеж
+TULA = climate(2368, 615, 592, 148)       # Тула
+ROSTOV = climate(3522, 609, 941, 170)     # Ростов-на-Дону
+ERSHOV = climate(2950, 378, 921, 191)     # Ершов, Саратовское Заволжье
+VOLGOGRAD = climate(3503, 390, 1149, 187)  # Волгоград
+RYAZAN = climate(2398, 594, 604, 150)     # Рязань
+OREL = climate(2520, 625, 614, 148)       # Орёл
+MOSCOW = climate(2367, 712, 551, 142)     # Москва, ВДНХ
+
+
+# Гумус кубанских чернозёмов: среднее по району, где эта почва преобладает (КубГАУ, таблица 8)
+RAYON = "гумус допущение: среднее по району ({}); слой по реестру; глина {}"
+LIKE_LEACHED = "допущение: 62 %, как у выщелоченного чернозёма, в реестре {} %"
 
 
 def soil(zone, zone_climate, humus, depth, clay, sources, status, subtype=1.0, defect="Нет"):
@@ -39,11 +50,15 @@ def soil(zone, zone_climate, humus, depth, clay, sources, status, subtype=1.0, d
 # subtype: выщелоченный чернозём 0,98 и оподзоленный 0,95 (ГОСТ Р 70229-2022)
 SOILS = {
     "Чернозём обыкновенный (Кубань)": soil(
-        "Кубань", KUBAN, 3.8, 80, 62, [KUBSAU, EGRPR.format(124)], "по источникам"),
+        "Кубань", KUBAN, 3.8, 80, 62, [KUBSAU, EGRPR.format(124)],
+        RAYON.format("Каневской район", LIKE_LEACHED.format("64,8"))),
     "Чернозём типичный (Кубань)": soil(
-        "Кубань", KUBAN, 3.5, 120, 62, [KUBSAU, EGRPR.format(123)], "по источникам"),
+        "Кубань", KUBAN, 3.5, 120, 62, [KUBSAU, EGRPR.format(123)],
+        RAYON.format("Тимашевский район", LIKE_LEACHED.format("67,3"))),
     "Чернозём выщелоченный (Кубань)": soil(
-        "Кубань", KUBAN, 3.2, 100, 62, [KUBSAU, EGRPR.format(122)], "по источникам", subtype=0.98),
+        "Кубань", KUBAN, 3.2, 100, 62, [KUBSAU, EGRPR.format(122)],
+        RAYON.format("Краснодар", "по реестру"),
+        subtype=0.98),
     "Лугово-чернозёмная (Кубань)": soil(
         "Кубань", KUBAN, 3.8, 70, 57, [EGRPR.format(136)], "гумус допущение, как у соседних чернозёмов",
         defect="Переувлажнение"),
@@ -93,6 +108,7 @@ DEFECTS = {
     "Слитость": 0.80,
     "Переувлажнение": 0.80,
     "Смыв, средний": 0.90,
+    "Карбонатность": 0.95,  # больше 2 % CaCO₃ в пахотном слое
     "Засоление, слабое": by_crop(.85, .90),
     "Засоление, среднее": by_crop(.70, .80),
     "Солонцеватость, слабая": by_crop(.80, .75),

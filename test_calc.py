@@ -3,13 +3,14 @@
 import pytest
 
 from calc import (
-    BASE, CARE, CLAY, COMPOSITION, DEPTH, HUMUS, USUAL, WEATHER, calc_crop, calc_farm, calc_field, calc_money,
+    BASE, CARE, SCENARIOS, CLAY, COMPOSITION, DEPTH, HUMUS, USUAL, WEATHER, calc_crop, calc_farm, calc_field, calc_money,
     calc_removal, calc_storage, climate_factor, compare_crops, compare_varieties, field_problem, interpolate, known,
-    mass, missing_data, near_varieties, short, soil_factor, soil_warnings, sum_by_crop,
+    mass, missing_data, missing_text, near_varieties, rain_limit_reached, short, soil_factor, soil_warnings, sum_by_crop,
 )
 from checks import EXAMPLE, run_checks
 from crops import CROPS, SOURCES
-from soils import DEFECTS, OWN_SOIL, SOILS, ZONES
+from comparison.climate import zone_climates
+from soils import DEFECTS, OWN_SOIL, SOILS, STATIONS, ZONES
 from trials import TRIALS, local_varieties, variety_factors, variety_places
 
 WHEAT, SUNFLOWER = EXAMPLE
@@ -48,6 +49,44 @@ def test_interpolation_is_close_to_the_standard(table, x, expected):
 def test_climate_matches_published_value():
     """КубГАУ приводит для центральной зоны края 10, у нас по метеостанциям 10,4."""
     assert climate_factor(SOILS["Чернозём обыкновенный (Кубань)"]["climate"]) * 10 == pytest.approx(10, rel=0.05)
+
+
+@pytest.mark.parametrize("zone", ZONES)
+def test_climate_follows_from_station_norms(zone):
+    """Климат в soils.py повторяется по месячным нормам станций из comparison/climate.csv."""
+    assert climate_factor(ZONES[zone]) == pytest.approx(climate_factor(zone_climates()[zone]), rel=0.01)
+    assert zone in STATIONS
+
+
+def test_wet_year_adds_nothing_only_where_rain_is_enough():
+    enough = {name for name, soil in SOILS.items() if rain_limit_reached(soil["climate"])}
+    same = {name for name in SOILS if calc_field({**WHEAT, "soil": name}, "Влажный год")["yield"]
+            == pytest.approx(calc_field({**WHEAT, "soil": name})["yield"])}
+    assert enough == same == {"Дерново-подзолистая"}
+
+
+def test_scenarios_of_the_farm():
+    """Неблагоприятный, базовый и благоприятный сценарии: 531,9, 664,8 и 764,1 т, от −20 до +15 %."""
+    totals = {SCENARIOS[weather]: calc_farm(EXAMPLE, weather)["total"] for weather in WEATHER}
+    assert totals == pytest.approx({"неблагоприятный": 531.9, "базовый": 664.8, "благоприятный": 764.1}, abs=0.06)
+    assert totals["неблагоприятный"] / totals["базовый"] == pytest.approx(0.80, abs=0.005)
+    assert totals["благоприятный"] / totals["базовый"] == pytest.approx(1.15, abs=0.005)
+
+
+def test_carbonates_lower_the_forecast():
+    assert calc_field({**WHEAT, "defect": "Карбонатность"})["yield"] == pytest.approx(5.13, abs=0.005)
+
+
+def test_missing_variety_tells_range_and_what_to_clarify():
+    text = missing_text(missing_data({**WHEAT, "variety": None})[0])
+    assert text.startswith("сорт, взяли типичный сорт, возможно от ") and "уточните сорт" in text
+
+
+def test_missing_composition_tells_range():
+    note = missing_data({**WHEAT, "humus": None})[0]
+    assert (note["min"], note["max"]) == pytest.approx((4.69, 5.93), abs=0.005)
+    note = missing_data({**WHEAT, **dict.fromkeys(COMPOSITION)})[0]
+    assert (note["min"], note["max"]) == pytest.approx((3.55, 5.89), abs=0.005)
 
 
 def test_climate_has_no_jumps():
@@ -183,14 +222,15 @@ def test_removal():
 
 def test_money():
     money = calc_money(area=100, harvest=700, price=9_000, cost_per_ha=45_000, fixed_cost=90_000)
-    assert money == pytest.approx({"costs": 4_590_000, "revenue": 6_300_000, "profit": 1_710_000, "break_even": 5.1})
+    assert money == pytest.approx({"costs": 4_590_000, "revenue": 6_300_000, "profit": 1_710_000, "break_even": 5.1,
+                                   "break_even_price": 4_590_000 / 700})
     assert calc_money(100, 700, price=0, cost_per_ha=0)["break_even"] is None
 
 
 @pytest.mark.parametrize("cost, fixed_cost", [(None, 0), (45_000, None)])
 def test_unknown_costs_hide_profit(cost, fixed_cost):
     money = calc_money(area=100, harvest=700, price=9_000, cost_per_ha=cost, fixed_cost=fixed_cost)
-    assert money == {"costs": None, "revenue": 6_300_000, "profit": None, "break_even": None}
+    assert money == {"costs": None, "revenue": 6_300_000, "profit": None, "break_even": None, "break_even_price": None}
 
 
 def test_only_numbers_from_zero_are_counted():

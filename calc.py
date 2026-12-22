@@ -21,6 +21,7 @@ CARE = {"Обычная": 1.0, "Интенсивная": 1.4}  # агротех�
 # Доля от обычных осадков. ±20 % это примерно одно стандартное отклонение от года к году.
 WEATHER = {"Сухой год": 0.8, "Обычный год": 1.0, "Влажный год": 1.2}
 USUAL = "Обычный год"
+SCENARIOS = dict(zip(WEATHER, ("неблагоприятный", "базовый", "благоприятный")))  # названия сценариев
 
 # Таблицы ГОСТа: (значение показателя, коэффициент). Между точками проводим прямую.
 HUMUS = [(1, .75), (1.5, .81), (2, .87), (2.5, .91), (3, .94), (3.5, .97), (4, 1.0), (4.5, 1.03), (5, 1.05),
@@ -119,6 +120,11 @@ def climate_factor(climate, rain_share=1.0):
     return potential / 10
 
 
+def rain_limit_reached(climate):
+    """ГОСТ считает увлажнение не больше 1,1. Если его хватает в обычный год, влажный год прибавки не даёт."""
+    return climate["rain"] / climate["evaporation"] >= 1.1
+
+
 def defect_factor(defect, crop):
     """Недостаток почвы. Засоление и солонцеватость культуры переносят по-разному."""
     value = DEFECTS[defect]
@@ -214,6 +220,13 @@ def compare_varieties(field, weather=USUAL):
     return dict(sorted(yields.items(), key=lambda item: (item[0] not in near, -item[1])))
 
 
+def missing_text(note):
+    """Один пропуск словами: что приняли, какой возможен разброс и что уточнить."""
+    spread = "" if note["min"] is None else f", возможно от {ru(note['min'], 2)} до {ru(note['max'], 2)} т/га"
+    hint = note["hint"][0].lower() + note["hint"][1:].rstrip(".")
+    return f"{note['title']}, {note['assumed']}{spread}, {hint}"
+
+
 def missing_data(field, weather=USUAL):
     """Чего не хватает по полю, что мы приняли и как это может изменить урожайность."""
     missing = calc_field(field, weather)["missing"]
@@ -230,12 +243,14 @@ def missing_data(field, weather=USUAL):
             "Уточните тип по материалам почвенного обследования или паспорту поля.",
             [{**empty, "soil": name} for name in SOILS])
     else:
-        lacking = [COMPOSITION[key].split(",")[0].lower() for key in COMPOSITION if key in missing]
-        if lacking:
+        keys = [key for key in COMPOSITION if key in missing]
+        if keys:
+            lacking = [COMPOSITION[key].split(",")[0].lower() for key in keys]
             assumed = "взяли обычное значение для этого типа" if field["soil"] in SOILS \
                 else "взяли значение эталонной почвы ГОСТа"
             add("состав почвы (" + ", ".join(lacking) + ")", assumed,
-                "Уточните по агрохимическому анализу.", [])
+                "Уточните по агрохимическому анализу.",
+                [{key: soil[key] for key in keys} for soil in SOILS.values()])  # такой состав бывает в справочнике
     if "zone" in missing:
         add("зона", "взяли климат Кубани", "Выберите зону, где лежит поле.", [{"zone": name} for name in ZONES])
     if "variety" in missing:
@@ -276,7 +291,8 @@ def calc_storage(harvest, capacity):
 def calc_removal(crop, harvest):
     """Питание, которое урожай вынесет из почвы, т.
 
-    Это верхняя граница закупки удобрений: часть питания вернётся с соломой, часть уже есть в почве.
+    Это не доза удобрений: часть питания вернётся с соломой, часть уже есть в почве, а из внесённых
+    удобрений растения усваивают только часть.
     """
     return {name: kg_per_t * harvest / 1000 for name, kg_per_t in CROPS[crop]["removal"].items()}
 
@@ -290,6 +306,7 @@ def calc_money(area, harvest, price, cost_per_ha, fixed_cost=0):
         "revenue": revenue,
         "profit": revenue - costs if None not in (revenue, costs) else None,
         "break_even": costs / (area * price) if costs is not None and area and price else None,  # т/га, чтобы выйти в ноль
+        "break_even_price": costs / harvest if costs is not None and harvest else None,  # ₽/т, чтобы выйти в ноль
     }
 
 

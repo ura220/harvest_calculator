@@ -16,14 +16,14 @@ from nicegui import app, native, ui
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from calc import (
-    CARE, COMPOSITION, USUAL, WEATHER, calc_crop, calc_field, calc_removal, compare_crops, compare_varieties,
-    area_error, field_problem, field_soil, input_errors, known, mass, missing_data, near_varieties, ru, short,
-    soil_parts, soil_warnings,
+    CARE, COMPOSITION, SCENARIOS, USUAL, WEATHER, calc_crop, calc_field, calc_removal, compare_crops, compare_varieties,
+    area_error, field_problem, field_soil, input_errors, known, mass, missing_data, missing_text, near_varieties,
+    rain_limit_reached, ru, short, soil_parts, soil_warnings,
 )
 from checks import EXAMPLE, run_checks
 from crops import CROPS, SOURCES
 from icons import ICONS
-from soils import DEFECTS, OWN_SOIL, REFERENCE_SOIL, SOILS, STATIONS, ZONES
+from soils import DEFECTS, OWN_SOIL, REFERENCE_SOIL, SOILS, STATION, STATIONS, ZONES
 from trials import TRIALS, variety_places
 
 UNKNOWN = "Не знаю"
@@ -62,8 +62,11 @@ body { background: #fff; color: var(--ink); font: 16px/1.45 "Golos Text", "Segoe
                border-bottom: 1px solid var(--line); }
 .soft { color: var(--soft); font-size: 14px; }
 .notice { padding: 12px 16px; background: #FFF2D6; color: #522D0A; font-size: 15px; }
-.scenarios { display: flex; flex-wrap: wrap; gap: 5px 20px; padding: 0 40px 18px; font-size: 15px;
-             background: var(--dark); color: #fff; }
+.scenarios { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 16px; padding: 0 40px 20px;
+             font-size: 15px; background: var(--dark); color: #fff; }
+.scenarios small { display: block; font-size: 14px; font-weight: 400; color: #D9D3CD; }
+.scenarios .range { grid-column: 1 / -1; }
+.year small { display: block; font-size: 13px; font-weight: 400; }
 .calculation summary { padding: 4px 0; }
 .calculation[open] { padding-bottom: 4px; }
 .b { font-weight: 600; font-size: 18px; line-height: 1.45; letter-spacing: 0; margin: 0; }
@@ -132,6 +135,7 @@ summary { padding: 14px 0; cursor: pointer; }
 @media (max-width: 640px) {
   .head, .form, .total, .field, .foot, .scenarios { padding-left: 16px; padding-right: 16px; }
   .huge { font-size: 130px; }
+  .scenarios { grid-template-columns: 1fr; }
   .four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .year { grid-template-columns: 104px minmax(0, 1fr) 62px; gap: 8px; }
   .tile .year { grid-template-columns: 104px minmax(0, 1fr) 54px 96px; gap: 8px; }
@@ -169,13 +173,15 @@ def new_field():
 def new_state():
     return {
         "fields": [new_field()], "active": 0, "weather": USUAL, "money_on": False, "example": False,
+        "from_example": False,  # начали с примера: кнопка «Ввести свои данные» остаётся и после правок
         **{key: {crop: CROPS[crop].get(key, 0) for crop in CROPS} for key in MONEY},
     }
 
 
 def example_state():
     fields = [{**field, "soil_choice": field["soil"]} for field in EXAMPLE]
-    return {**new_state(), "fields": fields, "active": None, "money_on": True, "example": True}
+    return {**new_state(), "fields": fields, "active": None, "money_on": True, "example": True,
+            "from_example": True}
 
 
 def counted(state):
@@ -215,10 +221,18 @@ def draw_formula(field, weather):
 
 
 def gaps(field, weather):
-    """Чего фермер не указал и что мы взяли вместо этого."""
-    notes = [f"{note['title']}, {note['assumed']}" for note in missing_data(field, weather)]
-    missing = f"Не указано: {', '.join(notes)}." if notes else ""
+    """Чего фермер не указал, что мы взяли вместо этого, какой возможен разброс и что уточнить."""
+    notes = [missing_text(note) for note in missing_data(field, weather)]
+    missing = f"Не указано: {'; '.join(notes)}." if notes else ""
     return " ".join(filter(None, [missing, *soil_warnings(field)]))
+
+
+def wet_year_note(field):
+    """Почему на влажных почвах вроде дерново-подзолистой влажный год равен обычному."""
+    if not rain_limit_reached(field_soil(field)["climate"]):
+        return ""
+    return ("Осадков здесь хватает и в обычный год, поэтому влажный год прибавки не даёт. "
+            "Вред от лишней воды формула ГОСТа не считает.")
 
 
 def crop_result(state, crop):
@@ -237,6 +251,7 @@ def wrong_money(state, crop):
 # ---------- Страница ----------
 
 def html(content, classes="", tag="div"):
+    content = re.sub(r"(?<=\d) (?=\d{3}(?!\d))", "\u00a0", content)  # 1 204,9 не рвём между строками
     content = re.sub(r"(\d) (т|га|₽|%|млн|тыс\.)(?=\W|$)", "\\1\u00a0\\2", content)  # число не отрываем от единицы
     return ui.html(content, sanitize=False, tag=tag).classes(classes)
 
@@ -258,6 +273,8 @@ async def page():
     ui.colors(primary="#1F1A17")
     # Ввод хранится у вкладки: после обновления страницы или обрыва связи он остаётся на месте
     await ui.context.client.connected()
+    if not ui.context.client.has_socket_connection:  # вкладку закрыли раньше, чем страница подключилась
+        return
     app.storage.tab.setdefault("state", new_state())
     state = app.storage.tab["state"]
 
@@ -276,9 +293,15 @@ async def page():
         field.update(changes)
         rebuild(example=False)
 
+    def money_changed():
+        """Изменились деньги: поля ввода не трогаем, чтобы не сбить курсор."""
+        draw_intro.refresh()
+        draw_answer.refresh()
+
     def setter(target, key, action):
         def save(event):
             target[key] = event.value
+            state["example"] = False  # данные уже не из примера
             action()
         return save
 
@@ -286,7 +309,7 @@ async def page():
 
     @ui.refreshable
     def draw_intro():
-        if state["example"]:
+        if state["from_example"]:
             with ui.element("div"):
                 button("Ввести свои данные", lambda: rebuild(**new_state()), "main")
         if is_farm(state):
@@ -307,9 +330,11 @@ async def page():
         if field["soil"]:
             for note in soil_warnings(field):
                 html(note, "notice")
-            if field["soil"] == OWN_SOIL and any(field[key] is None for key in COMPOSITION):
-                html("Впишите состав из агрохимического паспорта. Пока поле пустое, берём значение эталона ГОСТа.", "soft")
-            steps = steps_of({**field, "crop": field["crop"] or "winter_wheat"}, state["weather"])
+            sample = {**field, "crop": field["crop"] or "winter_wheat"}  # культуру могли ещё не выбрать
+            for note in missing_data(sample, state["weather"]):
+                if note["title"].startswith("состав"):
+                    html(f"Не указано: {missing_text(note)}.", "notice")
+            steps = steps_of(sample, state["weather"])
             html(f"Почва даёт {as_percent(steps['Почва'])} к нормативу ГОСТа, "
                  f"климат ({field_soil(field)['zone']}) {as_percent(steps['Климат'])}.", "soft")
             if field["soil"] == OWN_SOIL and not field["zone"]:
@@ -339,6 +364,9 @@ async def page():
                      "crop" + (" on" if crop == field["crop"] else ""), tag="button") \
                     .style(f"background: {data['color']}").props(f"aria-pressed={str(crop == field['crop']).lower()}") \
                     .on("click", lambda crop=crop: change_crop(field, crop))
+        if yields:
+            html("У пшеницы и ячменя число одно: норматив ГОСТа общий для всех зерновых. Различает их только сорт. "
+                 "По Росстату в Краснодарском крае ячмень даёт на 6 % меньше пшеницы.", "soft")
 
     @ui.refreshable
     def draw_refine(field):
@@ -435,7 +463,8 @@ async def page():
             area = f", {short(field['area'])} га" if field["area"] and not area_error(field) else ""
             html(f"{field['name']} · {crop['name']}{area}", "b")
             harvest = None if problem else calc_field(field, state["weather"])["harvest"]
-            html(f"{mass(harvest, 1)} т" if harvest else "", "b right")
+            tons = f"{mass(harvest, 1)} т<br>{ru(harvest / field['area'], 2)} т/га" if harvest else ""
+            html(tons, "b right")
             with ui.element("div").style("grid-column: 2"):
                 care = f"{field['care'].lower()} агротехника" if field["care"] else ""
                 html(", ".join(filter(None, [field["soil"] or "почва не указана", field["variety"], care])))
@@ -443,7 +472,8 @@ async def page():
                     html(problem, "notice")
                 else:
                     draw_formula(field, state["weather"])
-                    html(gaps(field, state["weather"]))
+                    if note := gaps(field, state["weather"]):
+                        html(note, "notice")
             with ui.element("div").style("align-self: end"):
                 button("Изменить", lambda: rebuild(active=number))
 
@@ -468,6 +498,10 @@ async def page():
             return
         with ui.element("div").classes("stack"):
             html("Деньги и склад", "b")
+            html("Цены и затраты учебные, впишите свои. Цена ячменя июльская, у пшеницы и подсолнечника декабрьская: "
+                 "чтобы сравнить культуры, впишите цены на одну дату. Затраты взяты из модели хозяйства с урожаем пшеницы 3,8 т/га, "
+                 "ячменя 3,2 и подсолнечника 2,2 т/га. От сорта и агротехники они сами не меняются: "
+                 "интенсивная агротехника обычно стоит дороже.", "notice")
             for crop in filter(crops.__contains__, CROPS):
                 html(f'<span style="color: {CROPS[crop]["color"]}">■</span> {CROPS[crop]["name"]}')
                 with ui.element("div").classes("three"):
@@ -475,7 +509,7 @@ async def page():
                         with caption(title):
                             # без min: иначе NiceGUI молча заменит отрицательное число нулём
                             ui.number(value=state[key][crop],
-                                      on_change=setter(state[key], crop, draw_answer.refresh)) \
+                                      on_change=setter(state[key], crop, money_changed)) \
                                 .props(f'outlined dense aria-label="{title}"')
 
     @ui.refreshable
@@ -492,10 +526,10 @@ async def page():
 
     # --- Справа: прогноз ---
 
-    def draw_row(weather, bars, cells):
+    def draw_row(weather, bars, cells, note=""):
         """Полоса одного года. По нажатию этот год становится выбранным."""
         on = " on" if weather == state["weather"] else ""
-        html(f'<span>{weather}</span><span class="bar">{bars}</span>{cells}', "year num" + on, tag="button") \
+        html(f'<span>{weather}{note}</span><span class="bar">{bars}</span>{cells}', "year num" + on, tag="button") \
             .on("click", lambda: rebuild(weather=weather))
 
     def draw_empty():
@@ -524,15 +558,18 @@ async def page():
                     html(gaps(field, weather))
                     return
                 html(f"{mass(result['harvest'])}<small> т</small>", "huge")
-                html(f"Столько выйдет {IN_YEAR[weather]}, это {ru(result['yield'], 2)} т с гектара.") \
+                html(f"Столько выйдет {IN_YEAR[weather]}, это <b>{ru(result['yield'], 2)} т/га</b>.") \
                     .style("font-size: 20px")
             with ui.element("div").classes("stack"):
                 tons = {name: calc_field(field, name)["harvest"] for name in WEATHER}
                 for name, value in tons.items():
                     draw_row(name, f'<i style="width: {value / max(tons.values()) * 100:.1f}%"></i>',
-                             f'<span class="right">{mass(value)} т</span>')
+                             f'<span class="right">{mass(value)} т</span>', f"<small>{SCENARIOS[name]}</small>")
+                if note := wet_year_note(field):
+                    html(note)
             with ui.element("div").classes("num"):
-                html(gaps(field, weather) or "Все данные о поле указаны.")
+                note = gaps(field, weather)
+                html(note or "Все данные о поле указаны.", "notice" if note else "")
                 draw_formula(field, weather)
 
     def draw_tile(crop, years):
@@ -545,7 +582,7 @@ async def page():
         good = sum(year["profit"] >= 0 for year in years.values()) if show_profit else 0
         with ui.element("div").classes("field tile num").style(f"background-color: {data['color']}"):
             with ui.element("div").classes("ends"):
-                html(data["name"], "b")
+                html(f"{data['name']}, {ru(now['tons'] / now['area'], 2)} т/га", "b")
                 html(VERDICTS[good] if show_profit and even is not None else "")
             with ui.element("div").classes("rows"):
                 for weather, year in years.items():
@@ -588,7 +625,7 @@ async def page():
                     html(f"Выручка 0 ₽, затраты {rub(now['costs'])}. {note} {place}")
                 else:
                     html(f"Выручка {rub(now['revenue'])}, затраты {rub(now['costs'])}, окупается с "
-                         f"{ru(now['break_even'], 2)} т/га. {place}")
+                         f"{ru(now['break_even'], 2)} т/га или при цене от {ru(now['break_even_price'], 0)} ₽/т. {place}")
                 removal = calc_removal(crop, now["tons"])
                 html("С урожаем уйдёт из почвы: "
                      + ", ".join(f"{NUTRIENTS[name]} {ru(tons)} т" for name, tons in removal.items()) + ".")
@@ -618,7 +655,17 @@ async def page():
                 html(f"{balance}<br>{room}")
         with ui.element("div").classes("scenarios num"):
             for weather, tons in totals.items():
-                html(f"{weather} · {mass(tons, 1)} т", tag="b" if weather == state["weather"] else "span")
+                change = "" if weather == USUAL else f", {as_percent(tons / totals[USUAL])}"
+                html(f"{weather}: {mass(tons, 1)} т<small>{SCENARIOS[weather]}{change}</small>",
+                     tag="b" if weather == state["weather"] else "span")
+            low, high = min(totals.values()), max(totals.values())
+            html(f"Диапазон {mass(low, 1)}–{mass(high, 1)} т, это от {as_percent(low / totals[USUAL])} "
+                 f"до {as_percent(high / totals[USUAL])} к обычному году.", "range")
+            for note in dict.fromkeys(filter(None, map(wet_year_note, fields))):
+                html(note, "range")
+            if unsure := [field["name"] for field in fields if missing_data(field, state["weather"])]:
+                html(f"Диапазон учитывает только погоду. Данные неполные: {', '.join(unsure)}. "
+                     "Что приняли и какой возможен разброс, написано под полем.", "range")
         for crop, years in crops.items():
             draw_tile(crop, years)
 
@@ -663,9 +710,13 @@ async def page():
 
 def draw_method():
     html("Урожайность = 3,32 т/га × агротехника × климат × почва × культура × сорт. Сбор = урожайность × площадь.<br>"
-         "3,32 т/га это норматив ГОСТ Р 70229-2022 для зерновых на эталонной почве. Коэффициенты почвы, климата и "
-         "агротехники из того же ГОСТа. Климат берём по зоне, где лежит почва. В сухой год осадков на 20 % меньше "
-         "обычного, во влажный на 20 % больше. Урожаев прошлых лет в расчёте нет.<br>"
+         "3,32 т/га это норматив ГОСТ Р 70229-2022 для зерновых на эталонной почве, чернозёме Краснодарского края. "
+         "Взяли его, потому что коэффициенты почвы, климата и агротехники в том же ГОСТе заданы именно к этому числу. "
+         "Норматив общий для зерновых, поэтому пшеница и ячмень с типичным сортом дают одинаковый прогноз. "
+         "Подсолнечник 0,5 от зерновых, это допущение.<br>"
+         "Климат берём по зоне, где лежит почва. Три сценария: неблагоприятный это сухой год, осадков на 20 % меньше "
+         "обычного; базовый это обычный год; благоприятный это влажный год, осадков на 20 % больше. Температуру не "
+         "меняем. Урожаев прошлых лет в расчёте нет.<br>"
          "Фосфор и калий, которые уйдут с урожаем, указаны в пересчёте на P₂O₅ и K₂O, как в удобрениях.")
     parts = [f"{title.split(',')[0].lower()} {ru(factor, 3)}" for title, _, factor in soil_parts(EXAMPLE[0])[:3]]
     html(f"Пример, 100 га пшеницы: {formula(EXAMPLE[0], USUAL)}. Почва: {' × '.join(parts)}.")
@@ -674,7 +725,9 @@ def draw_method():
 def draw_checks():
     for number, check in enumerate(run_checks(), start=1):
         html(f"<b>{number}. {check['title']}: {'пройдена' if check['passed'] else 'не пройдена'}</b><br>"
-             f"Ввод: {check['input']}").style("margin-bottom: 12px")
+             f"Ввод: {check['input']}.<br>Ожидали: {check['expected'].rstrip('.')}.<br>"
+             f"Получили: {check['actual'].rstrip('.')}.").style("margin-bottom: 12px")
+    html("Удвоенный сбор 1 080,1 т, а не 1 080,2: точный сбор поля 540,0588 т, округляем только при показе.", "soft")
 
 
 def draw_table(names, rows):
@@ -692,7 +745,7 @@ def draw_soils():
         steps, zone = steps_of({"name": "", "soil": name, "crop": "winter_wheat"}, USUAL), soil["climate"]
         rows.append([name, short(soil["humus"]), soil["depth"], soil["clay"], soil["defect"], ru(steps["Почва"], 2),
                      soil["zone"], *zone.values(), ru(steps["Климат"], 2), soil["status"],
-                     [*soil["sources"], STATIONS]])
+                     [*soil["sources"], *map(STATION.format, STATIONS[soil["zone"]])]])
     draw_table(["Почва", "Гумус, %", "Слой, см", "Глина, %", "Недостаток", "Почва, ×", "Зона", "Тепло, °C",
                 "Осадки, мм", "Испаряемость, мм", "Континентальность", "Климат, ×", "Статус", "Источники"], rows)
 
