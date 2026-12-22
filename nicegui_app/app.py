@@ -22,12 +22,12 @@ from calc import (
 )
 from checks import EXAMPLE, run_checks
 from crops import CROPS, SOURCES
-from icons import ICONS
 from soils import DEFECTS, OWN_SOIL, REFERENCE_SOIL, SOILS, STATION, STATIONS, ZONES
 from trials import TRIALS, variety_places
 
-UNKNOWN = "Не знаю"
+ICONS = {crop: (Path(__file__).parent / "icons" / f"{crop}.svg").read_text(encoding="utf-8") for crop in CROPS}
 MANUAL = "Ввести вручную"
+HINT = 'display-value="Выберите"'  # подсказка в пустом списке, самим вариантом она не бывает
 IN_YEAR = dict(zip(WEATHER, ("в сухой год", "в обычный год", "во влажный год")))
 VERDICTS = ["Не окупится даже во влажный год", "Окупится только во влажный год",
             "Не окупится только в сухой год", "Окупится даже в сухой год"]
@@ -165,7 +165,7 @@ def as_percent(factor):
 # ---------- Что ввёл фермер ----------
 
 def new_field():
-    """Пустое поле. soil_choice это ответ в списке: ещё не выбран, «Не знаю», «Ввести вручную» или тип почвы."""
+    """Пустое поле. soil_choice это ответ в списке: не выбран (почва неизвестна), «Ввести вручную» или тип почвы."""
     return {"name": "", "soil_choice": None, "soil": None, "zone": None, **dict.fromkeys(COMPOSITION),
             "defect": "Нет", "area": None, "crop": None, "variety": None, "care": None}
 
@@ -223,16 +223,15 @@ def draw_formula(field, weather):
 def gaps(field, weather):
     """Чего фермер не указал, что мы взяли вместо этого, какой возможен разброс и что уточнить."""
     notes = [missing_text(note) for note in missing_data(field, weather)]
-    missing = f"Не указано: {'; '.join(notes)}." if notes else ""
-    return " ".join(filter(None, [missing, *soil_warnings(field)]))
+    return "<br>".join([*notes, *soil_warnings(field)])
 
 
 def wet_year_note(field):
     """Почему на влажных почвах вроде дерново-подзолистой влажный год равен обычному."""
     if not rain_limit_reached(field_soil(field)["climate"]):
         return ""
-    return ("Осадков здесь хватает и в обычный год, поэтому влажный год прибавки не даёт. "
-            "Вред от лишней воды формула ГОСТа не считает.")
+    return ("Осадков здесь хватает и в обычный год, поэтому во влажный прибавки нет. "
+            "Вред от лишней воды формула ГОСТа не учитывает.")
 
 
 def crop_result(state, crop):
@@ -333,19 +332,19 @@ async def page():
             sample = {**field, "crop": field["crop"] or "winter_wheat"}  # культуру могли ещё не выбрать
             for note in missing_data(sample, state["weather"]):
                 if note["title"].startswith("состав"):
-                    html(f"Не указано: {missing_text(note)}.", "notice")
+                    html(missing_text(note), "notice")
             steps = steps_of(sample, state["weather"])
             html(f"Почва даёт {as_percent(steps['Почва'])} к нормативу ГОСТа, "
                  f"климат ({field_soil(field)['zone']}) {as_percent(steps['Климат'])}.", "soft")
             if field["soil"] == OWN_SOIL and not field["zone"]:
-                text = "Выберите зону: от неё зависит климат. Пока взяли Кубань"
+                text = "Выберите зону, от неё зависит климат. Пока считаем по климату Кубани"
                 if field["crop"]:
                     yields = [calc_field({**field, "zone": zone}, state["weather"])["yield"] for zone in ZONES]
-                    text += f", а по всем зонам выйдет от {ru(min(yields), 2)} до {ru(max(yields), 2)} т/га"
+                    text += f". По всем зонам выйдет от {ru(min(yields), 2)} до {ru(max(yields), 2)} т/га"
                 html(text + ".", "notice")
             return
         text = "Тип почвы указан в агрохимическом паспорте поля."
-        if field["soil_choice"] and field["crop"]:
+        if field["crop"]:
             note = missing_data(field, state["weather"])[0]
             text = (f"Взяли эталонную почву ГОСТа и климат Кубани. На других почвах выйдет от {ru(note['min'], 2)} "
                     f"до {ru(note['max'], 2)} т/га. {text}")
@@ -354,25 +353,24 @@ async def page():
     @ui.refreshable
     def draw_crops(field):
         """Сколько даст каждая культура на этой почве."""
-        valid = field["soil_choice"] and not input_errors(field)
+        valid = (field["soil_choice"] or field["crop"]) and not input_errors(field)
         yields = compare_crops(field, state["weather"]) if valid else {}
         with ui.element("div").classes("three"):
             for crop, data in CROPS.items():
                 text = f"{ru(yields[crop]['yield'], 2)} т/га" if yields else ""
-                html(f'<svg aria-hidden="true" width="34" height="34" viewBox="0 0 64 64" fill="#1F1A17">{ICONS[crop]}'
-                     f'</svg><span><b>{data["name"]}</b><span style="font-size: 14px">{text}</span></span>',
+                html(f'{ICONS[crop]}<span><b>{data["name"]}</b><span style="font-size: 14px">{text}</span></span>',
                      "crop" + (" on" if crop == field["crop"] else ""), tag="button") \
                     .style(f"background: {data['color']}").props(f"aria-pressed={str(crop == field['crop']).lower()}") \
                     .on("click", lambda crop=crop: change_crop(field, crop))
         if yields:
-            html("У пшеницы и ячменя число одно: норматив ГОСТа общий для всех зерновых. Различает их только сорт. "
+            html("Для пшеницы и ячменя прогноз одинаковый: норматив ГОСТа общий для всех зерновых. Разницу даёт только сорт. "
                  "По Росстату в Краснодарском крае ячмень даёт на 6 % меньше пшеницы.", "soft")
 
     @ui.refreshable
     def draw_refine(field):
         """После трёх ответов: сорт, агротехника и кнопки поля."""
         several = len(state["fields"]) > 1
-        ready = field["soil_choice"] and not field_problem(field)
+        ready = not field_problem(field)
         if ready:
             html("Сделать прогноз точнее", "b").style("border-top: 1px solid var(--line); padding-top: 18px")
             now = calc_field(field, state["weather"])["harvest"]
@@ -387,9 +385,9 @@ async def page():
                             for name, value in varieties.items()}})
             other = "Интенсивная" if field["care"] == "Обычная" else "Обычная"
             tons = calc_field({**field, "care": other}, state["weather"])["harvest"] - now
-            assumed, options = ("", {}) if field["care"] else ("взяли интенсивную, ", {None: "Выберите"})
+            assumed = "" if field["care"] else "взяли интенсивную, "
             draw_choice(field, "care", "Агротехника", f"{assumed}{other.lower()}: {signed(tons)}",
-                        {**options, **{name: name for name in CARE}})
+                        {name: name for name in CARE})
         if several or (ready and state["money_on"]):
             with ui.element("div").style("display: flex; gap: 12px"):
                 if ready:
@@ -402,7 +400,7 @@ async def page():
             html(f'{title}<br><span class="soft num">{effect}</span>')
             ui.select(options, value=field[key], on_change=setter(field, key, rebuild),
                       with_input=key == "variety") \
-                .props(f'outlined dense aria-label="{title}"')
+                .props(f'outlined dense aria-label="{title}" ' + ("" if field[key] in options else HINT))
 
     def drop(field):
         state["fields"].remove(field)
@@ -422,16 +420,15 @@ async def page():
     def draw_open(field):
         with ui.element("div").classes("stack"):
             html("<i>1.</i> Какая почва?", "step")
-            options = {None: "Выберите"} if not field["soil_choice"] else {}
-            ui.select({**options, UNKNOWN: UNKNOWN, MANUAL: MANUAL, **{name: name for name in SOILS}}, value=field["soil_choice"],
+            # clearable даёт крестик: фермер может снять выбор, если не уверен в типе
+            ui.select({MANUAL: MANUAL, **{name: name for name in SOILS}}, value=field["soil_choice"],
                       on_change=lambda event: change_soil(field, event.value)) \
-                .props('outlined aria-label="Какая почва?"').classes("large")
+                .props('outlined aria-label="Какая почва?" ' + ("clearable" if field["soil_choice"] else HINT)).classes("large")
             if field["soil"] == OWN_SOIL:
                 with caption("Где поле? Зона задаёт климат"):
-                    options = {} if field["zone"] else {None: "Выберите"}
-                    ui.select({**options, **{zone: zone for zone in ZONES}}, value=field["zone"],
+                    ui.select(list(ZONES), value=field["zone"],
                               on_change=setter(field, "zone", rebuild)) \
-                        .props('outlined dense aria-label="Зона"')
+                        .props('outlined dense aria-label="Зона" ' + ("" if field["zone"] else HINT))
             if field["soil"]:
                 with ui.element("div").classes("four"):
                     for key, title in {"humus": "Гумус, %", "depth": "Слой, см", "clay": "Глина, %"}.items():
@@ -498,10 +495,12 @@ async def page():
             return
         with ui.element("div").classes("stack"):
             html("Деньги и склад", "b")
-            html("Цены и затраты учебные, впишите свои. Цена ячменя июльская, у пшеницы и подсолнечника декабрьская: "
-                 "чтобы сравнить культуры, впишите цены на одну дату. Затраты взяты из модели хозяйства с урожаем пшеницы 3,8 т/га, "
-                 "ячменя 3,2 и подсолнечника 2,2 т/га. От сорта и агротехники они сами не меняются: "
-                 "интенсивная агротехника обычно стоит дороже.", "notice")
+            barley = ("<br>Цена ячменя июльская, пшеницы и подсолнечника декабрьская. Чтобы сравнить культуры, "
+                      "впишите цены на одну дату.") if "winter_barley" in crops else ""
+            html("Цены и затраты здесь демонстрационные, впишите свои.<br>"
+                 "Затраты взяты из модели хозяйства, где пшеница даёт 3,8 т/га, ячмень 3,2 т/га, подсолнечник 2,2 т/га. "
+                 "При смене сорта или агротехники они не пересчитываются, а интенсивная агротехника обычно стоит дороже."
+                 + barley, "notice")
             for crop in filter(crops.__contains__, CROPS):
                 html(f'<span style="color: {CROPS[crop]["color"]}">■</span> {CROPS[crop]["name"]}')
                 with ui.element("div").classes("three"):
@@ -664,8 +663,8 @@ async def page():
             for note in dict.fromkeys(filter(None, map(wet_year_note, fields))):
                 html(note, "range")
             if unsure := [field["name"] for field in fields if missing_data(field, state["weather"])]:
-                html(f"Диапазон учитывает только погоду. Данные неполные: {', '.join(unsure)}. "
-                     "Что приняли и какой возможен разброс, написано под полем.", "range")
+                html(f"Диапазон учитывает только погоду. Не все данные указаны: {', '.join(unsure)}. "
+                     "Как это влияет на урожай, написано под полем.", "range")
         for crop, years in crops.items():
             draw_tile(crop, years)
 

@@ -9,7 +9,8 @@ from zipfile import ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 FILES = [
     "README.md", "requirements.txt",
-    "nicegui_app/app.py", "nicegui_app/icons.py", "calc.py", "soils.py", "crops.py", "trials.py", "checks.py", "test_calc.py",
+    "nicegui_app/app.py", "nicegui_app/icons/winter_wheat.svg", "nicegui_app/icons/winter_barley.svg",
+    "nicegui_app/icons/sunflower.svg", "calc.py", "soils.py", "crops.py", "trials.py", "checks.py", "test_calc.py",
     "comparison/README.md", "comparison/compare.py", "comparison/rosstat.csv",
     "comparison/climate.py", "comparison/climate.csv",
     "docs/README.md", "docs/parameters.md", "docs/checks.md", "docs/finance.md",

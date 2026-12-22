@@ -79,7 +79,7 @@ def test_carbonates_lower_the_forecast():
 
 def test_missing_variety_tells_range_and_what_to_clarify():
     text = missing_text(missing_data({**WHEAT, "variety": None})[0])
-    assert text.startswith("сорт, взяли типичный сорт, возможно от ") and "уточните сорт" in text
+    assert text.startswith("Не указано: сорт. Взяли типичный сорт, урожай может быть от ") and "Уточните сорт" in text
 
 
 def test_missing_composition_tells_range():

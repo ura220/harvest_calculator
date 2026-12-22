@@ -86,7 +86,9 @@ def soil_warnings(field):
         if value is not None and not low <= value <= high:
             name, unit = COMPOSITION[key].split(", ")
             limit = low if value < low else high
-            notes.append(f"{name} вне диапазона таблицы. Взят коэффициент для {str(limit).replace('.', ',')} {unit}.")
+            side = "от" if value < low else "до"
+            notes.append(f"В таблице ГОСТа {name.lower()} только {side} {str(limit).replace('.', ',')} {unit}. "
+                         "Считаем по этому значению.")
     return notes
 
 
@@ -222,9 +224,9 @@ def compare_varieties(field, weather=USUAL):
 
 def missing_text(note):
     """Один пропуск словами: что приняли, какой возможен разброс и что уточнить."""
-    spread = "" if note["min"] is None else f", возможно от {ru(note['min'], 2)} до {ru(note['max'], 2)} т/га"
-    hint = note["hint"][0].lower() + note["hint"][1:].rstrip(".")
-    return f"{note['title']}, {note['assumed']}{spread}, {hint}"
+    spread = "" if note["min"] is None else f", урожай может быть от {ru(note['min'], 2)} до {ru(note['max'], 2)} т/га"
+    assumed = note["assumed"][0].upper() + note["assumed"][1:]
+    return f"Не указано: {note['title']}. {assumed}{spread}. {note['hint']}"
 
 
 def missing_data(field, weather=USUAL):

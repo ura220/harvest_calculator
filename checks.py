@@ -47,15 +47,15 @@ def check_double_area():
 def check_missing_data():
     field_1, field_2 = EXAMPLE
     unknown = {**field_1, "soil": None, "humus": None, "depth": None, "clay": None, "defect": None}
-    warning = "; ".join(missing_text(note) for note in missing_data(unknown))  # тот же текст, что в приложении
+    warning = " ".join(missing_text(note) for note in missing_data(unknown))  # тот же текст, что в приложении
     return {
         "title": "Часть данных отсутствует",
         "input": "Те же участки, тип почвы поля 1 не указан",
         "expected": "Поле 1: 5,06 т/га, 505,5 т; Поле 2: 2,50 т/га, 124,8 т; всего 630,3 т. "
-                    "Предупреждение: Не указано: тип почвы, взяли эталонную почву ГОСТа и климат Кубани, "
-                    "возможно от 1,64 до 5,49 т/га, "
-                    "уточните тип по материалам почвенного обследования или паспорту поля.",
-        "actual": f"{describe(calc_farm([unknown, field_2]))}. Предупреждение: Не указано: {warning}.",
+                    "Предупреждение: Не указано: тип почвы. Взяли эталонную почву ГОСТа и климат Кубани, "
+                    "урожай может быть от 1,64 до 5,49 т/га. "
+                    "Уточните тип по материалам почвенного обследования или паспорту поля.",
+        "actual": f"{describe(calc_farm([unknown, field_2]))}. Предупреждение: {warning}",
     }
 
 
