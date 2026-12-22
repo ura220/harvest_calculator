@@ -36,8 +36,26 @@ NUTRIENTS = {"N": "азот", "P₂O₅": "фосфор", "K₂O": "калий"}
 FONTS = ('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700'
          '&family=Sofia+Sans+Extra+Condensed:wght@800;900&display=swap">')
 
+# При перерисовке страница на миг становится короче, и прокрутка сбивается.
+# Поэтому после каждого действия секунду держим прежнюю высоту.
+KEEP_SCROLL = """<script>
+(() => {
+  let timer;
+  const hold = () => {
+    const split = document.querySelector(".split");
+    if (!split) return;
+    clearTimeout(timer);
+    split.style.minHeight = split.offsetHeight + "px";
+    timer = setTimeout(() => { split.style.minHeight = ""; }, 1000);
+  };
+  for (const name of ["click", "keydown", "input"]) document.addEventListener(name, hold, true);
+})();
+</script>"""
+
 CSS = """
 :root { --ink: #1F1A17; --soft: #625B55; --line: #DEE1DB; --edge: #857E77; --dark: #2A211C; }
+/* иначе при перерисовке браузер теряет свою точку привязки и прыгает наверх */
+html, body { overflow-anchor: none; }
 body { background: #fff; color: var(--ink); font: 16px/1.45 "Golos Text", "Segoe UI", Arial, sans-serif; }
 .nicegui-content { padding: 0; gap: 0; align-items: stretch; }
 .head, .foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 18px 40px;
@@ -52,7 +70,11 @@ body { background: #fff; color: var(--ink); font: 16px/1.45 "Golos Text", "Segoe
 .num { font-variant-numeric: tabular-nums; }
 .split { display: flex; flex-wrap: wrap; align-items: stretch; min-height: calc(100vh - 114px); }
 .form { flex: 1 1 440px; min-width: 0; padding: 32px 40px 40px; display: flex; flex-direction: column; gap: 24px; }
-.answer { flex: 1.3 1 560px; min-width: 0; display: flex; flex-direction: column; }
+.answer { flex: 1.3 1 560px; min-width: 0; display: flex; flex-direction: column; position: relative; isolation: isolate; }
+/* полоски одним слоем на все карточки, чтобы сходились на стыках; тёмные блоки и текст лежат выше */
+.answer::before { content: ""; position: absolute; inset: 0; pointer-events: none;
+                  background: repeating-linear-gradient(101deg, rgba(31,26,23,.06) 0 3px, transparent 3px 28px); }
+.answer .notice, .total, .scenarios, .dark, .field > * { position: relative; z-index: 1; }
 .stack { display: flex; flex-direction: column; gap: 10px; width: 100%; }
 .big-title { font: 800 clamp(52px, 6vw, 68px)/.92 "Sofia Sans Extra Condensed", "Arial Narrow", sans-serif; margin: 0; }
 .step { font-weight: 600; font-size: 18px; }
@@ -79,8 +101,7 @@ body { background: #fff; color: var(--ink); font: 16px/1.45 "Golos Text", "Segoe
           border-bottom: 1px solid var(--line); font-size: 15px; }
 .key { width: 26px; height: 26px; border-radius: 6px; }
 .field { flex: 1 0 auto; padding: 40px 48px; display: flex; flex-direction: column; justify-content: space-between;
-         gap: 28px; font-size: 17px;
-         background-image: repeating-linear-gradient(101deg, rgba(31,26,23,.06) 0 3px, transparent 3px 28px); }
+         gap: 28px; font-size: 17px; }
 .dark { background-color: var(--dark); color: #fff;
         background-image: repeating-linear-gradient(101deg, rgba(255,255,255,.055) 0 3px, transparent 3px 28px); }
 .huge { font: 900 230px/.76 "Sofia Sans Extra Condensed", "Arial Narrow", sans-serif; letter-spacing: -.01em; }
@@ -232,7 +253,7 @@ def button(text, action, classes=""):
 
 
 async def page():
-    ui.add_head_html(FONTS)
+    ui.add_head_html(FONTS + KEEP_SCROLL)
     ui.add_css(CSS)
     ui.colors(primary="#1F1A17")
     # Ввод хранится у вкладки: после обновления страницы или обрыва связи он остаётся на месте
