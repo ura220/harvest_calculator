@@ -30,19 +30,19 @@ TRIAL = {
 }
 
 
-def supply(crop, dose, concentration=PRESET):
+def supply(crop, dose, concentration=PRESET, *, density_g_cm3=1.25):
     """Частные индексы по N, P₂O₅ и K₂O для одного и того же слоя почвы."""
     data = balance(
         REMOVAL[crop], SOIL, concentration, dose,
         soil_fractions=(0.25, 0.225, 0.125), fertilizer_fractions=(0.65, 0.175, 0.55),
-        depth_cm=20, density_g_cm3=1.25, target_t_ha=BASE[crop],
+        depth_cm=20, density_g_cm3=density_g_cm3, target_t_ha=BASE[crop],
     )
     return {element: row[3] for element, row in data.items()}
 
 
-def estimate(crop, dose, concentration=PRESET):
+def estimate(crop, dose, concentration=PRESET, *, density_g_cm3=1.25):
     """Сравнить простой и откалиброванный коэффициенты на фиксированном эталоне."""
-    indices = supply(crop, dose, concentration)
+    indices = supply(crop, dose, concentration, density_g_cm3=density_g_cm3)
     m = min(indices.values())
     ref = REFERENCE[crop]
     m0 = min(supply(crop, (0, 0, 0)).values())
