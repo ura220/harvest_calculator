@@ -13,7 +13,7 @@ FILES = [
     "nicegui_app/icons/sunflower.svg", "calc.py", "soils.py", "crops.py", "trials.py", "checks.py", "test_calc.py",
     "comparison/README.md", "comparison/compare.py", "comparison/rosstat.csv",
     "comparison/climate.py", "comparison/climate.csv",
-    "docs/README.md", "docs/parameters.md", "docs/checks.md", "docs/finance.md",
+    "docs/parameters.md", "docs/checks.md", "docs/finance.md",
 ]
 
 if __name__ == "__main__":
